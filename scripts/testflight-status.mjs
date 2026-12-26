@@ -37,18 +37,79 @@ const app = apps.data.find(a => a.attributes.bundleId === bundle);
 if (!app) throw new Error("No matching app visible to this key.");
 const builds = await get("builds", {
   "filter[app]": app.id, "filter[version]": build,
-  include: "buildBetaDetail,preReleaseVersion", sort: "-uploadedDate", limit: "1",
+  include: "buildBetaDetail,preReleaseVersion,buildBundles",
+  "fields[buildBundles]": "bundleType,minimumOsVersion,isIosBuildMacAppStoreCompatible",
+  sort: "-uploadedDate", limit: "1",
 });
 const current = builds.data[0];
 if (!current) throw new Error("Build not visible yet. Retry after Apple finishes ingestion.");
 const related = type => builds.included?.find(row => row.type === type)?.attributes;
 const detail = related("buildBetaDetails");
-const version = related("preReleaseVersions")?.version;
+const release = related("preReleaseVersions");
+const version = release?.version;
+const main = builds.included?.find(row => row.type === "buildBundles" && row.attributes.bundleType === "APP");
+
+// Do not log account identities, group names, device identifiers or raw API responses.
+const availability = [];
+async function report(label, read) {
+  try {
+    await read();
+  } catch (error) {
+    const status = error.message.match(/HTTP [0-9]{3}/)?.[0] || "unavailable";
+    availability.push(label + ": " + status);
+  }
+}
+
+if (main) {
+  availability.push("Apple Silicon Mac compatibility: " + (main.attributes.isIosBuildMacAppStoreCompatible ?? "unknown"));
+  await report("Device variants", async () => {
+    const sizes = await get("buildBundles/" + main.id + "/buildBundleFileSizes", {
+      "fields[buildBundleFileSizes]": "deviceModel", limit: "200",
+    });
+    const phones = new Set(sizes.data.map(row => row.attributes.deviceModel).filter(name => /^iPhone/i.test(name)));
+    availability.push("iPhone models with install sizes: " + phones.size + (sizes.links?.next ? " (first page)" : ""));
+  });
+}
+
+await report("Internal groups", async () => {
+  const groups = await get("betaGroups", {
+    "filter[app]": app.id, "filter[isInternalGroup]": "true",
+    "fields[betaGroups]": "hasAccessToAllBuilds,iosBuildsAvailableForAppleSiliconMac", limit: "200",
+  });
+  const linked = await get("betaGroups", {
+    "filter[app]": app.id, "filter[builds]": current.id,
+    "fields[betaGroups]": "isInternalGroup", limit: "200",
+  });
+  const enabled = groups.data.filter(group => group.attributes.hasAccessToAllBuilds ||
+    linked.data.some(other => other.id === group.id));
+  availability.push("Internal groups with build access: " + enabled.length + " of " + groups.data.length);
+  availability.push("Groups allowing iOS builds on Apple Silicon Macs: " +
+    enabled.filter(g => g.attributes.iosBuildsAvailableForAppleSiliconMac).length);
+  if (!enabled.length) return;
+  await report("Internal tester status", async () => {
+    const testers = await get("betaTesters", {
+      "filter[apps]": app.id, "filter[betaGroups]": enabled.map(g => g.id).join(","),
+      "fields[betaTesters]": "state,appDevices", limit: "200",
+    });
+    const rows = testers.data.map(t => t.attributes);
+    const active = rows.filter(t => ["ACCEPTED", "INSTALLED"].includes(t.state)).length;
+    const platforms = new Set(rows.flatMap(t => t.appDevices || [])
+      .filter(d => d.appBuildVersion === build).map(d => d.platform));
+    availability.push("Accepted or installed: " + active + " of " + rows.length +
+      (testers.links?.next ? " (first page)" : ""));
+    availability.push("Platforms reported for this build by internal testers: " +
+      ([...platforms].join(", ") || "none reported"));
+  });
+});
 const summary = [
   "TestFlight " + (version || "") + " (" + current.attributes.version + ")",
+  "Platform: " + (release?.platform || "unknown"),
+  "Minimum OS: " + (current.attributes.minOsVersion || main?.attributes.minimumOsVersion || "unknown"),
+  "Expired: " + (current.attributes.expired ?? "unknown"),
   "Processing: " + current.attributes.processingState,
   "Internal testing: " + (detail?.internalBuildState || "Not reported"),
   "External testing: " + (detail?.externalBuildState || "Not reported"),
+  ...availability,
   "https://appstoreconnect.apple.com/apps/" + app.id + "/testflight/ios",
 ].join("\n\n");
 console.log(summary);
