@@ -72,31 +72,36 @@ if (main) {
 }
 
 await report("Internal groups", async () => {
-  const groups = await get("betaGroups", {
-    "filter[app]": app.id, "filter[isInternalGroup]": "true",
-    "fields[betaGroups]": "hasAccessToAllBuilds,iosBuildsAvailableForAppleSiliconMac", limit: "200",
+  const groups = await get("apps/" + app.id + "/betaGroups", {
+    "fields[betaGroups]": "isInternalGroup,hasAccessToAllBuilds,iosBuildsAvailableForAppleSiliconMac",
+    limit: "200",
   });
-  const linked = await get("betaGroups", {
-    "filter[app]": app.id, "filter[builds]": current.id,
-    "fields[betaGroups]": "isInternalGroup", limit: "200",
+  const internal = groups.data.filter(group => group.attributes.isInternalGroup);
+  const linked = await get("builds/" + current.id, {
+    include: "betaGroups", "fields[betaGroups]": "isInternalGroup",
   });
-  const enabled = groups.data.filter(group => group.attributes.hasAccessToAllBuilds ||
-    linked.data.some(other => other.id === group.id));
-  availability.push("Internal groups with build access: " + enabled.length + " of " + groups.data.length);
+  const enabled = internal.filter(group => group.attributes.hasAccessToAllBuilds ||
+    linked.included?.some(other => other.type === "betaGroups" && other.id === group.id));
+  availability.push("Internal groups with build access: " + enabled.length + " of " + internal.length);
   availability.push("Groups allowing iOS builds on Apple Silicon Macs: " +
     enabled.filter(g => g.attributes.iosBuildsAvailableForAppleSiliconMac).length);
   if (!enabled.length) return;
   await report("Internal tester status", async () => {
-    const testers = await get("betaTesters", {
-      "filter[apps]": app.id, "filter[betaGroups]": enabled.map(g => g.id).join(","),
-      "fields[betaTesters]": "state,appDevices", limit: "200",
-    });
-    const rows = testers.data.map(t => t.attributes);
+    const testers = new Map();
+    let partial = false;
+    for (const group of enabled) {
+      const page = await get("betaGroups/" + group.id + "/betaTesters", {
+        "fields[betaTesters]": "state,appDevices", limit: "200",
+      });
+      partial ||= !!page.links?.next;
+      for (const row of page.data) testers.set(row.id, row.attributes);
+    }
+    const rows = [...testers.values()];
     const active = rows.filter(t => ["ACCEPTED", "INSTALLED"].includes(t.state)).length;
     const platforms = new Set(rows.flatMap(t => t.appDevices || [])
       .filter(d => d.appBuildVersion === build).map(d => d.platform));
     availability.push("Accepted or installed: " + active + " of " + rows.length +
-      (testers.links?.next ? " (first page)" : ""));
+      (partial ? " (first page)" : ""));
     availability.push("Platforms reported for this build by internal testers: " +
       ([...platforms].join(", ") || "none reported"));
   });
