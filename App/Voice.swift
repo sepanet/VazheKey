@@ -4,15 +4,25 @@ import WhisperKit
 
 @MainActor
 final class Voice: ObservableObject {
-    enum Phase { case idle, requesting, recording, paused, loading, decoding, retry }
+    enum Phase { case idle, requesting, armed, recording, paused, loading, decoding, retry, preview }
     @Published var phase: Phase = .idle
-    @Published var language = "fa"
+    @Published var language = UserDefaults.standard.string(forKey: "speechLanguage") ?? "fa" {
+        didSet { UserDefaults.standard.set(language, forKey: "speechLanguage") }
+    }
     @Published var model = "base"
     @Published var message = ""
     @Published var result = ""
     @Published var seconds = 0
     @Published private var installed = Set<String>()
-    private var recorder: AVAudioRecorder?
+    private let capture = AudioCapture()
+    @Published private(set) var mic: MicStatus?
+    private var service: SpeechServer?
+    private var recordedLanguage = "fa"
+    private var processing: Task<Void, Never>?
+    private var idleDeadline = Date()
+    private var recordingStarted = Date()
+    private var lastPublished = Date.distantPast
+    private var recordingID = UUID()
     private var worker: WhisperKit?
     private var workerName = ""
     private var clock: Task<Void, Never>?
@@ -23,11 +33,13 @@ final class Voice: ObservableObject {
     var ready: Bool { installed.contains(model) }
 
     init() {
+        Store.remove("mic-state")
         try? FileManager.default.removeItem(at: file)
         for id in ["base", "small"]
         where FileManager.default.fileExists(atPath: root.appendingPathComponent(id + ".path").path) {
             installed.insert(id)
         }
+        model = installed.contains("base") && !installed.contains("small") ? "base" : "small"
     }
 
     private func localFolder() -> URL? {
@@ -77,154 +89,212 @@ final class Voice: ObservableObject {
         } catch { message = "حذف مدل انجام نشد." }
     }
 
-    func start() async {
-        guard phase == .idle, ready else { return }
+    func start(keyboard: Bool, server: SpeechServer?) async {
+        guard phase == .idle, server != nil || ready else { return }
+        guard !keyboard || Store.folder != nil else {
+            message = "App Group در دسترس نیست."
+            return
+        }
         phase = .requesting
+        message = ""
         guard await AVAudioApplication.requestRecordPermission() else {
             phase = .idle
             message = "مجوز میکروفون را در تنظیمات آیفون فعال کنید."
             return
         }
-        let session = AVAudioSession.sharedInstance()
+        guard UIApplication.shared.applicationState == .active else {
+            phase = .idle
+            message = "برای فعال‌کردن میکروفون، اپ را باز نگه دارید."
+            return
+        }
+        service = server
+        recordedLanguage = language
         do {
-            try session.setCategory(.record, mode: .measurement)
-            try session.setActive(true)
-            let settings: [String: Any] = [
-                AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16000.0,
-                AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16,
-                AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
-            ]
-            let input = try AVAudioRecorder(url: file, settings: settings)
-            guard input.record() else { throw CocoaError(.fileWriteUnknown) }
-            recorder = input
-            seconds = 0
-            phase = .recording
-            message = "ضبط روی دستگاه • حداکثر ۵ دقیقه"
+            try capture.activate()
+            if keyboard {
+                Store.remove("mic-command")
+                Store.remove("mic-presence")
+                mic = MicStatus(host: server?.destination?.host, language: language)
+                standby()
+                guard mic != nil else { return }
+            } else {
+                try beginRecording()
+            }
             clock = Task { [weak self] in
                 while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 300_000_000)
-                    guard !Task.isCancelled, let self, self.phase == .recording else { continue }
-                    self.seconds = Int(self.recorder?.currentTime ?? 0)
-                    if self.seconds >= 300 || self.recorder?.isRecording != true { self.finish() }
+                    try? await Task.sleep(nanoseconds: 260_000_000)
+                    if !Task.isCancelled { self?.tick() }
                 }
             }
-        } catch {
-            discard()
-            message = "ضبط شروع نشد. دسترسی به میکروفون را بررسی کنید."
+        } catch { shutDown("میکروفون در دسترس نیست. پس از پایان تماس یا ضبط دیگر دوباره تلاش کنید.") }
+    }
+
+    private func beginRecording() throws {
+        recordingID = UUID()
+        try capture.begin(file)
+        recordingStarted = Date()
+        seconds = 0
+        phase = .recording
+        message = "در حال ضبط • حداکثر پنج دقیقه"
+        publish(.recording)
+    }
+
+    private func publish(_ state: MicStatus.State? = nil, text: String = "") {
+        guard var status = mic else { return }
+        if let state {
+            status.state = state
+            status.revision += 1
+            status.text = text
         }
+        lastPublished = Date()
+        status.updated = lastPublished
+        status.seconds = seconds
+        status.message = message
+        status.secondsLeft = max(0, Int(ceil(idleDeadline.timeIntervalSinceNow)))
+        mic = status
+        if !Store.write(status, "mic-state") { shutDown("ارتباط با کیبورد قطع شد.") }
+    }
+
+    private func tick() {
+        let now = Date()
+        guard capture.running, !capture.failed else {
+            shutDown("ضبط قطع شد. برای ادامه، میکروفون را دوباره فعال کنید.")
+            return
+        }
+        if phase == .recording {
+            let duration = capture.duration
+            if duration != seconds { seconds = duration }
+            if seconds >= 300 { togglePause() }
+        }
+        guard let status = mic else { return }
+        if [.armed, .paused, .preview, .retry].contains(phase), now >= idleDeadline {
+            shutDown("مهلت دیکته به پایان رسید.")
+            return
+        }
+        if phase == .recording, now.timeIntervalSince(recordingStarted) >= 5 {
+            let presence: MicHeartbeat? = Store.read("mic-presence", fallback: nil)
+            if presence?.isCurrent(for: status.session, at: now) != true {
+                togglePause()
+                message = "کیبورد بسته شد. ضبط در مکث است."
+            }
+        }
+        if let command: MicCommand = Store.read("mic-command", fallback: nil),
+            status.accepts(command, at: now)
+        {
+            switch command.action {
+            case .record:
+                do { try beginRecording() } catch { shutDown("ضبط آغاز نشد.") }
+            case .pause, .resume: togglePause()
+            case .cancel: standby()
+            case .close: shutDown()
+            case .retry, .finish: finish()
+            }
+        }
+        if now.timeIntervalSince(lastPublished) >= 1 { publish() }
     }
 
     func togglePause() {
-        if phase == .recording {
-            recorder?.pause()
-            phase = .paused
-        } else if phase == .paused, recorder?.record() == true {
-            phase = .recording
-        }
+        guard phase == .recording || (phase == .paused && seconds < 300) else { return }
+        let pausing = phase == .recording
+        capture.pause(pausing)
+        phase = pausing ? .paused : .recording
+        idleDeadline = Date().addingTimeInterval(180)
+        message = pausing ? "ضبط در مکث است." : "در حال ضبط"
+        publish(pausing ? .paused : .recording)
     }
 
-    private func releaseAudio() {
-        clock?.cancel()
-        recorder?.stop()
-        recorder = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-    }
-
-    func discard() {
-        releaseAudio()
+    private func clearAudio() {
+        recordingID = UUID()
+        processing?.cancel()
+        processing = nil
+        capture.end()
         try? FileManager.default.removeItem(at: file)
+        seconds = 0
+    }
+
+    func standby() {
+        guard mic != nil else { return }
+        clearAudio()
+        idleDeadline = Date().addingTimeInterval(180)
+        phase = .armed
+        message = "در برنامهٔ مقصد میکروفون کیبورد را بزنید."
+        publish(.ready)
+    }
+
+    func shutDown(_ reason: String = "") {
+        clock?.cancel()
+        clock = nil
+        clearAudio()
+        capture.deactivate()
+        mic = nil
+        Store.remove("mic-state")
+        Store.remove("mic-presence")
+        Store.remove("mic-command")
         phase = .idle
-        message = ""
+        service = nil
+        message = reason
+    }
+
+    func didEnterBackground() {
+        guard mic == nil, phase == .recording || phase == .paused else { return }
+        capture.deactivate()
+        clock?.cancel()
+        phase = .retry
+        message = "ضبط متوقف شد. می‌توانید همین بخش را تبدیل یا حذف کنید."
     }
 
     func finish() {
         guard [.recording, .paused, .retry].contains(phase) else { return }
-        releaseAudio()
+        capture.end()
+        if mic == nil {
+            clock?.cancel()
+            capture.deactivate()
+        }
+        let job = recordingID
         phase = .decoding
-        message = "تبدیل گفتار روی همین دستگاه…"
-        Task {
+        message = service == nil ? "تبدیل روی گوشی…" : "در حال ارسال و تبدیل…"
+        publish(.processing)
+        processing = Task {
             do {
-                guard let folder = localFolder() else { throw EditError.unavailable }
-                try await load(folder)
-                guard let worker else { throw EditError.unavailable }
-                let options = DecodingOptions(
-                    language: language == "auto" ? nil : language,
-                    detectLanguage: language == "auto", skipSpecialTokens: true)
-                let output: [TranscriptionResult] = try await worker.transcribe(
-                    audioPath: file.path, decodeOptions: options)
-                let value = output.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !value.isEmpty else { throw EditError.empty }
-                result = value
-                discard()
-                message = "متن به ویرایشگر اضافه شد."
+                let value: String
+                if let service {
+                    value = try await SpeechUpload.send(file: file, server: service, language: recordedLanguage)
+                } else {
+                    guard let folder = localFolder() else { throw EditError.unavailable }
+                    try await load(folder)
+                    try Task.checkCancellation()
+                    guard let worker else { throw EditError.unavailable }
+                    let options = DecodingOptions(
+                        language: recordedLanguage == "auto" ? nil : recordedLanguage,
+                        detectLanguage: recordedLanguage == "auto", skipSpecialTokens: true)
+                    let output: [TranscriptionResult] = try await worker.transcribe(
+                        audioPath: file.path, decodeOptions: options)
+                    value = output.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                guard job == recordingID, !Task.isCancelled else { return }
+                guard !value.isEmpty else { throw SpeechFailure.audio }
+                let normalized = recordedLanguage == "fa" ? Writing.normalize(value, persian: true) : value
+                try? FileManager.default.removeItem(at: file)
+                if mic != nil {
+                    phase = .preview
+                    idleDeadline = Date().addingTimeInterval(180)
+                    message = "متن در کیبورد آمادهٔ درج است."
+                    publish(.result, text: normalized)
+                } else {
+                    result = normalized
+                    shutDown("متن به ویرایشگر اضافه شد.")
+                }
             } catch {
+                guard job == recordingID, !Task.isCancelled else { return }
                 phase = .retry
-                message = "گفتار تشخیص داده نشد. می‌توانید دوباره تلاش کنید یا صدای موقت را حذف کنید."
+                idleDeadline = Date().addingTimeInterval(180)
+                message =
+                    (error as? SpeechFailure)?.errorDescription
+                    ?? (service == nil
+                        ? "تبدیل انجام نشد. مدل و زبان ضبط را بررسی کنید."
+                        : "تبدیل انجام نشد. اتصال و سرویس را بررسی کنید.")
+                publish(.failed)
             }
         }
-    }
-}
-
-struct VoiceCard: View {
-    @ObservedObject var voice: Voice
-    let languages: [Language]
-    var body: some View {
-        VStack(spacing: 14) {
-            HStack {
-                Label("گفتار به متن", systemImage: "waveform").font(.headline)
-                Spacer()
-                Menu {
-                    Button("خودکار") { voice.language = "auto" }
-                    ForEach(languages) { item in
-                        Button(item.name) { voice.language = String(item.id.prefix(while: { $0 != "-" })) }
-                    }
-                } label: {
-                    Label(voice.language.uppercased(), systemImage: "globe")
-                }
-                .disabled(voice.phase != .idle && voice.phase != .retry)
-            }
-            if voice.phase == .idle {
-                Picker("مدل", selection: $voice.model) {
-                    Text("Base · سبک").tag("base")
-                    Text("Small · دقیق‌تر").tag("small")
-                }.pickerStyle(.segmented)
-                if voice.ready {
-                    Button {
-                        Task { await voice.start() }
-                    } label: {
-                        Label("شروع ضبط", systemImage: "mic.fill").frame(maxWidth: .infinity)
-                    }.buttonStyle(.borderedProminent)
-                    Button("حذف همهٔ مدل‌های گفتار", role: .destructive) { voice.removeModels() }.font(.caption)
-                } else {
-                    Text(
-                        "یک بار مدل چندزبانهٔ Whisper را از Hugging Face دریافت کنید. حجم دانلود چند صد مگابایت است. صدا روی گوشی می‌ماند."
-                    )
-                    .font(.subheadline)
-                    Button {
-                        Task { await voice.download() }
-                    } label: {
-                        Label("دریافت مدل", systemImage: "arrow.down.circle.fill").frame(maxWidth: .infinity)
-                    }.buttonStyle(.borderedProminent)
-                }
-            } else if [.recording, .paused, .retry].contains(voice.phase) {
-                HStack(spacing: 16) {
-                    Text(String(format: "%02d:%02d", voice.seconds / 60, voice.seconds % 60)).monospacedDigit()
-                    if voice.phase != .retry {
-                        Button(voice.phase == .paused ? "ادامه" : "مکث") { voice.togglePause() }
-                    }
-                    Spacer()
-                    Button(voice.phase == .retry ? "تلاش دوباره" : "تبدیل") { voice.finish() }.buttonStyle(
-                        .borderedProminent)
-                    Button(role: .destructive) {
-                        voice.discard()
-                    } label: {
-                        Image(systemName: "trash")
-                    }
-                }
-            } else {
-                ProgressView()
-            }
-            if !voice.message.isEmpty { Text(voice.message).font(.caption).foregroundStyle(.secondary) }
-        }.padding(18).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22))
     }
 }

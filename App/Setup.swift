@@ -2,6 +2,7 @@ import SwiftUI
 
 struct Setup: View {
     @Binding var prefs: Preferences
+    @State private var intro = false
     @State private var addingLanguage = false
     @State private var addingEngine = false
     @State private var issue = ""
@@ -9,10 +10,27 @@ struct Setup: View {
     var body: some View {
         Form {
             Section {
+                Button {
+                    intro = true
+                } label: {
+                    Label("نمایش دوبارهٔ معرفی", systemImage: "play.rectangle")
+                }
                 NavigationLink {
                     Guide()
                 } label: {
                     Label("فعال‌سازی کیبورد و حریم خصوصی", systemImage: "lock.shield")
+                }
+            }
+            Section {
+                NavigationLink {
+                    AppearanceSettings(prefs: $prefs)
+                } label: {
+                    Label("ارتفاع و تم کیبورد", systemImage: "paintpalette")
+                }
+                NavigationLink {
+                    SpeechSettings(prefs: $prefs)
+                } label: {
+                    Label("گفتار و سرویس آنلاین", systemImage: "waveform")
                 }
             }
             Section {
@@ -88,6 +106,12 @@ struct Setup: View {
                     "پاک‌سازی آفلاین قاعده‌محور است. Apple Intelligence به دستگاه سازگار، iOS 26، مدل آماده و زبان پشتیبانی‌شده نیاز دارد. فارسی ممکن است در دسترس نباشد. تغییر خودکار به سرویس اینترنتی انجام نمی‌شود."
                 )
             }
+            Section {
+                HelpTip(
+                    "راهنمای ترجمه و ویرایش",
+                    "موتور متن و سرویس گفتار مستقل هستند. اگر فقط پاک‌سازی را می‌بینید، یک موتور متن اضافه کنید. در کیبورد روی AI بزنید، ترجمه و زبان مقصد را انتخاب کنید و پس از بررسی پیش‌نمایش، جایگزینی را بزنید."
+                )
+            }
             Section("مجوزها") {
                 ForEach(["Hazm", "WhisperKit"], id: \.self) { name in
                     NavigationLink(name) {
@@ -103,6 +127,7 @@ struct Setup: View {
             }
         }
         .navigationTitle("تنظیمات")
+        .fullScreenCover(isPresented: $intro) { Introduction { intro = false } }
         .sheet(isPresented: $addingLanguage) { NewLanguage(prefs: $prefs) }
         .sheet(isPresented: $addingEngine) { NewEngine(prefs: $prefs) }
     }
@@ -116,7 +141,7 @@ struct Guide: View {
                 Text("Settings → General → Keyboard → Keyboards → Add New Keyboard → VazheKey")
                     .environment(\.layoutDirection, .leftToRight)
                 Text(
-                    "در ویرایشگر، کرهٔ زمین را نگه دارید و واژه‌کلید را انتخاب کنید. فیلدهای رمز و بعضی اپ‌ها فقط کیبورد سیستم را می‌پذیرند."
+                    "در ویرایشگر، کرهٔ زمین را نگه دارید و VazheKey را انتخاب کنید. فیلدهای رمز و بعضی اپ‌ها فقط کیبورد سیستم را می‌پذیرند."
                 )
             }
             Section("۲  •  دسترسی کامل، اختیاری") {
@@ -129,12 +154,17 @@ struct Guide: View {
             }
             Section("۳  •  گفتار فارسی") {
                 Text(
-                    "در نوشتن، مدل چندزبانه را بگیرید. FA را انتخاب کنید، ضبط و سپس تبدیل را بزنید. متن را بررسی و به کیبورد ارسال کنید. در اپ مقصد، موج صدا و سپس درج متن را بزنید. ضبط مستقیم در افزونه ممکن نیست."
+                    "برای دیکته از کیبورد، دسترسی کامل را روشن کنید. در نوشتن، مدل آفلاین یا سرویس آنلاین را انتخاب کنید و «فعال‌سازی دیکتهٔ کیبورد» را بزنید. به برنامهٔ مقصد برگردید، میکروفون کیبورد را بزنید، تبدیل کنید و متن را درج کنید. برای خاموش کردن میکروفون، «خاموش» را بزنید."
                 )
             }
             Section("۴  •  هوش مصنوعی") {
                 Text(
                     "متن را در برنامهٔ مقصد انتخاب کنید، AI را بزنید، موتور و عملیات را برگزینید. پیش‌نمایش را بخوانید، سپس جایگزینی را بزنید. برای ترجمهٔ اپل در ویرایشگر، زبان‌های قابل‌دانلود را از تنظیمات Translate بگیرید."
+                )
+            }
+            Section("۵  •  تنظیم اندازه و تم") {
+                Text(
+                    "در تنظیمات، ارتفاع و تم کیبورد را باز کنید. نوار را جابه‌جا کنید و با باز کردن مجدد کیبورد، اندازه را امتحان کنید."
                 )
             }
         }.navigationTitle("راه‌اندازی").toolbar { Button("بستن") { dismiss() } }

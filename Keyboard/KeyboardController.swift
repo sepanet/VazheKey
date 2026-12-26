@@ -21,7 +21,7 @@ final class KeyboardController: UIInputViewController {
             host.view.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
         ])
         host.didMove(toParent: self)
-        height = view.heightAnchor.constraint(equalToConstant: 314)
+        height = view.heightAnchor.constraint(equalToConstant: 256)
         height?.priority = UILayoutPriority(999)
         height?.isActive = true
     }
@@ -29,11 +29,14 @@ final class KeyboardController: UIInputViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         board.reload()
+        view.setNeedsLayout()
     }
 
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
-        height?.constant = traitCollection.verticalSizeClass == .compact ? 226 : 314
+        let landscape = traitCollection.verticalSizeClass == .compact
+        let points = CGFloat((board.prefs.appearance ?? Appearance()).points(landscape: landscape))
+        if height?.constant != points { height?.constant = points }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -59,6 +62,10 @@ final class Board: ObservableObject {
     @Published var clips = [Clip]()
     @Published var notice = ""
     @Published var voice = ""
+    @Published var mic: MicStatus?
+    @Published var pendingMic = false
+    private var sentAt = Date.distantPast
+    private var lastPulse = Date.distantPast
     @Published var source = ""
     @Published var full = false
     @Published var globe = true
@@ -83,6 +90,8 @@ final class Board: ObservableObject {
     }
 
     func reset() {
+        leaveMic()
+
         search?.cancel()
         pane = .keys
         source = ""
@@ -235,6 +244,7 @@ final class Board: ObservableObject {
     }
 
     func open(_ item: Pane) {
+        if pane == .voice { leaveMic() }
         notice = ""
         source = ""
         undo = nil
@@ -250,7 +260,10 @@ final class Board: ObservableObject {
             selectedDocument = proxy.documentIdentifier
             beforeSelection = proxy.documentContextBeforeInput
             afterSelection = proxy.documentContextAfterInput
-        case .voice: voice = Store.voice
+        case .voice:
+            voice = Store.voice
+            mic = Store.mic
+            if mic?.state == .ready, full { send(.record) }
         case .clips: clips = Store.clips
         default: break
         }
@@ -288,5 +301,62 @@ final class Board: ObservableObject {
             return
         }
         save(Shelf.adding(value, to: clips))
+    }
+}
+
+extension Board {
+    func send(_ action: MicCommand.Action) {
+        guard full, proxy?.isSecureTextEntry != true, let mic, !pendingMic else { return }
+        let now = Date()
+        let command = MicCommand(id: UUID(), session: mic.session, action: action, issued: now, revision: mic.revision)
+        guard mic.accepts(command, at: now), Store.write(command, "mic-command") else {
+            notice = "ارتباط با اپ قطع شد. دیکته را دوباره فعال کنید."
+            return
+        }
+        notice = ""
+        pendingMic = true
+        sentAt = now
+    }
+
+    private func leaveMic() {
+        if mic?.state == .recording { send(.pause) }
+        mic = nil
+        pendingMic = false
+        lastPulse = .distantPast
+    }
+
+    func followMic() async {
+        while pane == .voice, !Task.isCancelled {
+            let now = Date()
+            let next = Store.mic
+            if mic?.revision != next?.revision || mic?.session != next?.session {
+                pendingMic = false
+                notice = ""
+            }
+            if pendingMic && now.timeIntervalSince(sentAt) > 4 {
+                pendingMic = false
+                notice = "پاسخی دریافت نشد. دوباره تلاش کنید."
+            }
+            if let next, next.state == .recording, full, now.timeIntervalSince(lastPulse) >= 1 {
+                Store.write(MicHeartbeat(session: next.session, date: now), "mic-presence")
+                lastPulse = now
+            }
+            if mic != next { mic = next }
+            try? await Task.sleep(nanoseconds: 260_000_000)
+        }
+    }
+
+    func insertTranscript(_ status: MicStatus) {
+        guard let proxy, proxy.isSecureTextEntry != true, let fresh = Store.mic,
+            fresh.session == status.session, fresh.revision == status.revision,
+            fresh.state == .result, !fresh.text.isEmpty
+        else { return }
+        if proxy.selectedText?.isEmpty == false {
+            notice = "برای حفظ متن انتخاب‌شده، ابتدا نشانگر را در محل درج قرار دهید."
+            return
+        }
+        type(fresh.text)
+        send(.cancel)
+        open(.keys)
     }
 }

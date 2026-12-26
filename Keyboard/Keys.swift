@@ -3,10 +3,22 @@ import SwiftUI
 struct Keys: View {
     @ObservedObject var board: Board
     @Environment(\.colorScheme) var scheme
-    private var dark: Bool { scheme == .dark }
+    private var theme: KeyboardTheme { board.prefs.appearance?.theme ?? .automatic }
+    private var dark: Bool { theme == .automatic ? scheme == .dark : theme != .light }
+    private var midnight: Bool { theme == .midnight }
+    private var surface: Color {
+        if midnight { return .night }
+        return dark ? Color(white: 0.075) : Color(red: 0.90, green: 0.93, blue: 0.95)
+    }
     private var accent: Color { dark ? .mintKey : .lagoon }
-    private var regular: Color { dark ? Color(white: 0.26) : .white }
-    private var control: Color { dark ? Color(white: 0.18) : Color(red: 0.79, green: 0.83, blue: 0.86) }
+    private var regular: Color {
+        midnight ? Color(red: 0.13, green: 0.23, blue: 0.34) : dark ? Color(white: 0.26) : .white
+    }
+    private var control: Color {
+        midnight
+            ? Color(red: 0.09, green: 0.17, blue: 0.24)
+            : dark ? Color(white: 0.18) : Color(red: 0.79, green: 0.83, blue: 0.86)
+    }
     private var rtl: Bool { board.language.rtl }
 
     var body: some View {
@@ -23,7 +35,7 @@ struct Keys: View {
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(Color.lagoon, in: Capsule()).foregroundStyle(.white)
                 }.accessibilityLabel("ویرایش متن انتخابی")
-                tool(.voice, "waveform", "متن گفتار")
+                tool(.voice, "mic.fill", "دیکته و درج متن گفتار")
                 tool(.emoji, "face.smiling", "ایموجی")
                 Button {
                     if board.pane == .keys { board.owner?.dismissKeyboard() } else { board.open(.keys) }
@@ -42,7 +54,8 @@ struct Keys: View {
         }
         .buttonStyle(.plain)
         .padding(4).tint(accent)
-        .background(dark ? Color.night : Color(red: 0.90, green: 0.93, blue: 0.95))
+        .background(surface)
+        .environment(\.colorScheme, dark ? .dark : .light)
         .environment(\.layoutDirection, .leftToRight)
         .dynamicTypeSize(...DynamicTypeSize.large)
     }
@@ -93,19 +106,7 @@ struct Keys: View {
                 }.padding(5)
             }
         case .voice:
-            if board.voice.isEmpty {
-                message(
-                    "برای ضبط، واژه‌کلید را باز کنید. پس از تبدیل گفتار روی «ارسال به کیبورد» بزنید و اینجا برگردید. iOS میکروفون را در اختیار افزونه نمی‌گذارد."
-                )
-            } else {
-                VStack {
-                    ScrollView { Text(board.voice).padding(6) }
-                    Button("درج متن") {
-                        board.type(board.voice)
-                        board.open(.keys)
-                    }.buttonStyle(.borderedProminent)
-                }
-            }
+            DictationPanel(board: board)
         case .options:
             ScrollView {
                 VStack(spacing: 6) {
@@ -119,7 +120,7 @@ struct Keys: View {
                     Toggle("پیشنهاد واژه", isOn: $board.prefs.suggestions)
                     Toggle("اصلاح با فاصله", isOn: $board.prefs.correction)
                     Toggle("علامت راست‌به‌چپ", isOn: $board.prefs.directionMark)
-                    Text("تغییرات موقت است. برای ذخیره و افزودن زبان یا موتور، اپ واژه‌کلید را باز کنید.")
+                    Text("تغییرات موقت است. برای ذخیره و افزودن زبان یا موتور، اپ VazheKey را باز کنید.")
                         .font(.caption).foregroundStyle(.secondary)
                 }.padding(.horizontal, 12).environment(\.layoutDirection, .rightToLeft)
             }
@@ -239,7 +240,10 @@ struct Keys: View {
     }
 
     private func message(_ text: String) -> some View {
-        ScrollView { Text(text).font(.callout).multilineTextAlignment(.center).padding(16) }
+        ScrollView {
+            Text(text).font(.callout).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+        }.environment(\.layoutDirection, .rightToLeft)
     }
 }
 

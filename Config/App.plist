@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>واژه‌کلید</string>
+	<string>VazheKey</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -25,9 +25,9 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>فقط برای ارسال متن انتخابی به سرور اختصاصی شما در شبکهٔ محلی.</string>
+	<string>برای ارتباط با سرور متن یا گفتاری که در شبکهٔ محلی خود تنظیم کرده‌اید.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>برای تبدیل گفتار به متن روی همین گوشی، اجازهٔ ضبط صدا لازم است.</string>
+	<string>برای ضبط گفتار در برنامه یا از طریق کیبورد، با انتخاب پردازش روی گوشی یا ارسال به سرویس انتخابی شما.</string>
 	<key>SharedGroup</key>
 	<string>$(SHARED_GROUP)</string>
 	<key>UIApplicationSceneManifest</key>
@@ -35,6 +35,10 @@
 		<key>UIApplicationSupportsMultipleScenes</key>
 		<false/>
 	</dict>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>

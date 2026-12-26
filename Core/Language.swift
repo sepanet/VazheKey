@@ -35,6 +35,10 @@ struct Language: Codable, Identifiable, Hashable {
 }
 
 struct Preferences: Codable, Equatable {
+    var appearance: Appearance?
+    var speechServers: [SpeechServer]?
+    var activeSpeechID: String?
+    var speechServer: SpeechServer? { speechServers?.first { $0.id == activeSpeechID } }
     var languages: [Language] = [.persian, .english]
     var suggestions = true
     var correction = false

@@ -5,11 +5,15 @@ import Translation
 struct VazheKeyApp: App {
     @State private var prefs = Store.settings
     @State private var warning = false
+    @StateObject private var voice = Voice()
+    @AppStorage("introCompleted") private var introCompleted = false
+    @State private var showIntro = false
+    @Environment(\.scenePhase) private var lifecycle
 
     var body: some Scene {
         WindowGroup {
             TabView {
-                NavigationStack { Workspace(prefs: prefs) }
+                NavigationStack { Workspace(prefs: $prefs, voice: voice) }
                     .tabItem { Label("نوشتن", systemImage: "square.and.pencil") }
                 NavigationStack { History() }
                     .tabItem { Label("کلیپ‌بورد", systemImage: "doc.on.clipboard") }
@@ -17,7 +21,25 @@ struct VazheKeyApp: App {
                     .tabItem { Label("تنظیمات", systemImage: "gearshape") }
             }
             .environment(\.layoutDirection, .rightToLeft)
+            .environment(\.locale, Locale(identifier: "fa_IR"))
+            .environmentObject(voice)
+            .multilineTextAlignment(.leading)
             .tint(.lagoon)
+            .onAppear { if !introCompleted { showIntro = true } }
+            .fullScreenCover(isPresented: $showIntro) {
+                Introduction {
+                    introCompleted = true
+                    showIntro = false
+                }
+            }
+            .onChange(of: lifecycle) { _, next in
+                if next == .background { voice.didEnterBackground() }
+            }
+            .onReceive(
+                NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)
+            ) { _ in
+                if voice.mic != nil { voice.shutDown("با قفل شدن گوشی دیکته خاموش شد.") }
+            }
             .onChange(of: prefs) { _, value in warning = !Store.write(value, "settings") }
             .alert("تنظیمات ذخیره نشد", isPresented: $warning) {
                 Button("باشه") {}
@@ -36,21 +58,21 @@ private struct Snapshot: Identifiable {
 }
 
 private struct Workspace: View {
-    let prefs: Preferences
-    @StateObject private var voice = Voice()
+    @Binding var prefs: Preferences
+    @ObservedObject var voice: Voice
     @State private var text = ""
-    @State private var selection: TextSelection?
+    @State private var selection: NSRange?
+    @State private var forceRTL: Bool?
     @State private var pending: Snapshot?
     @State private var translation: Snapshot?
     @State private var translating = false
     @State private var notification = ""
     @State private var showGuide = false
     @State private var last = Store.voice
-    @FocusState private var focused: Bool
-    @Environment(\.scenePhase) private var phase
+    @State private var focused = false
 
     private var snapshot: Snapshot {
-        if let selection, case .selection(let range) = selection.indices, !range.isEmpty {
+        if let selection, let range = Range(selection, in: text), !range.isEmpty {
             return Snapshot(text: text, range: range)
         }
         return Snapshot(text: text, range: text.startIndex..<text.endIndex)
@@ -68,8 +90,11 @@ private struct Workspace: View {
             VStack(spacing: 16) {
                 HStack {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("واژه‌کلید").font(.largeTitle.bold())
-                        Label("پردازش محلی گفتار", systemImage: "lock.fill").font(.caption).foregroundStyle(
+                        Text("VazheKey").font(.largeTitle.bold())
+                        Label(
+                            prefs.speechServer == nil ? "گفتار آفلاین" : "گفتار آنلاین",
+                            systemImage: prefs.speechServer == nil ? "lock.fill" : "network"
+                        ).font(.caption).foregroundStyle(
                             Color.mintKey)
                     }
                     Spacer()
@@ -80,7 +105,7 @@ private struct Workspace: View {
                             .background(.white.opacity(0.13), in: Capsule())
                     }
                 }.padding(20).foregroundStyle(.white).background(Color.night, in: RoundedRectangle(cornerRadius: 24))
-                VoiceCard(voice: voice, languages: prefs.languages)
+                VoiceCard(voice: voice, prefs: $prefs)
                 editor
                 if !last.isEmpty {
                     HStack {
@@ -97,9 +122,6 @@ private struct Workspace: View {
         }
         .background(Color(.systemGroupedBackground))
         .scrollDismissesKeyboard(.interactively)
-        .onChange(of: phase) { _, next in
-            if next == .background && voice.phase == .recording { voice.togglePause() }
-        }
         .onChange(of: voice.result) { _, value in
             if !value.isEmpty {
                 selection = nil
@@ -128,11 +150,20 @@ private struct Workspace: View {
                 Text("ویرایشگر").font(.headline)
                 Spacer()
                 Text("\(text.count) نویسه").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Menu {
+                    Button("تشخیص خودکار") { forceRTL = nil }
+                    Button("راست‌چین") { forceRTL = true }
+                    Button("چپ‌چین") { forceRTL = false }
+                } label: {
+                    Image(
+                        systemName: (forceRTL ?? Writing.rtl(text, fallback: true))
+                            ? "text.alignright" : "text.alignleft")
+                }
+                .accessibilityLabel("جهت نوشتن")
                 if focused { Button("تمام") { focused = false } }
             }
-            TextEditor(text: $text, selection: $selection)
-                .environment(\.layoutDirection, Writing.rtl(text, fallback: true) ? .rightToLeft : .leftToRight)
-                .focused($focused).scrollContentBackground(.hidden).frame(minHeight: 150)
+            WritingPad(text: $text, selection: $selection, focused: $focused, forceRTL: forceRTL)
+                .frame(height: 182)
                 .padding(6).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
@@ -167,7 +198,7 @@ private struct Workspace: View {
                 let value = snapshot.source
                 if Store.write(value, "voice") {
                     last = value
-                    notification = "در کیبورد دکمهٔ موج صدا را بزنید."
+                    notification = "در کیبورد دکمهٔ میکروفون را بزنید."
                 } else {
                     notification = "متن ذخیره نشد. App Group را بررسی کنید."
                 }
@@ -175,6 +206,10 @@ private struct Workspace: View {
                 Label("ارسال به کیبورد", systemImage: "keyboard").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent).disabled(text.isEmpty)
+            HelpTip(
+                "راهنمای ویرایشگر",
+                "متن را انتخاب کنید تا فقط همان قسمت تغییر کند. دکمهٔ چینش، جهت نوشتن را به‌صورت خودکار، فارسی یا لاتین تنظیم می‌کند. با «ارسال به کیبورد» می‌توانید نوشته را از پنل میکروفون در هر برنامه درج کنید."
+            )
             Text(notification.isEmpty ? "اگر چیزی انتخاب نکنید، عملیات روی تمام متن انجام می‌شود." : notification)
                 .font(.caption).foregroundStyle(.secondary)
         }.padding(16).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22))
@@ -196,22 +231,28 @@ private struct History: View {
     }
 
     var body: some View {
-        ShelfView(
-            items: clips, notice: message,
-            paste: {
-                guard let text = UIPasteboard.general.string, !text.isEmpty, text.count <= 8000,
-                    clips.filter(\.pinned).count < 30
-                else {
-                    message = "متن قابل افزودن نیست. حداکثر ۸۰۰۰ نویسه و ۳۰ مورد."
-                    return
+        VStack {
+            HelpTip(
+                "راهنمای کلیپ‌بورد",
+                "افزودن از کلیپ‌بورد فقط با درخواست شما انجام می‌شود. در این صفحه روی هر متن بزنید تا کپی شود. در کیبورد روی همان مورد بزنید تا درج شود. موارد موقت بعد از یک ساعت پنهان می‌شوند."
+            ).padding(.horizontal)
+            ShelfView(
+                items: clips, notice: message,
+                paste: {
+                    guard let text = UIPasteboard.general.string, !text.isEmpty, text.count <= 8000,
+                        clips.filter(\.pinned).count < 30
+                    else {
+                        message = "متن قابل افزودن نیست. حداکثر ۸۰۰۰ نویسه و ۳۰ مورد."
+                        return
+                    }
+                    save(Shelf.adding(text, to: clips))
+                }, save: save,
+                insert: {
+                    UIPasteboard.general.setItems([["public.utf8-plain-text": $0]], options: [.localOnly: true])
+                    message = "کپی شد."
                 }
-                save(Shelf.adding(text, to: clips))
-            }, save: save,
-            insert: {
-                UIPasteboard.general.setItems([["public.utf8-plain-text": $0]], options: [.localOnly: true])
-                message = "کپی شد."
-            }
-        )
+            )
+        }
         .navigationTitle("کلیپ‌بورد")
         .onAppear { save(Store.clips) }
         .onChange(of: phase) { _, phase in if phase == .active { clips = Store.clips } }

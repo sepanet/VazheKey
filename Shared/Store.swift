@@ -34,6 +34,13 @@ enum Store {
         } catch { return false }
     }
 
+    static func remove(_ name: String) {
+        if let file = folder?.appendingPathComponent(name) { try? FileManager.default.removeItem(at: file) }
+    }
+    static var mic: MicStatus? {
+        let status: MicStatus? = read("mic-state", fallback: nil)
+        return status?.live(at: Date()) == true ? status : nil
+    }
     static var settings: Preferences { read("settings", fallback: Preferences()) }
     static var clips: [Clip] { Shelf.visible(read("clips", fallback: [Clip]())) }
     static var voice: String { read("voice", fallback: "") }
@@ -68,5 +75,27 @@ enum Vault {
         if code == errSecItemNotFound { return "" }
         guard code == errSecSuccess, let bytes = result as? Data else { throw EditError.key }
         return String(decoding: bytes, as: UTF8.self)
+    }
+}
+
+struct HelpTip: View {
+    let title: String
+    let bodyText: String
+    @State private var expanded = false
+
+    init(_ title: String, _ detail: String) {
+        self.title = title
+        self.bodyText = detail
+    }
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            Text(bodyText).lineSpacing(4).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 5)
+        } label: {
+            Label(title, systemImage: "questionmark.circle").fontWeight(.medium)
+        }
+        .font(.footnote).multilineTextAlignment(.leading)
+        .environment(\.layoutDirection, .rightToLeft)
     }
 }

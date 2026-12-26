@@ -1,0 +1,82 @@
+import SwiftUI
+
+struct DictationPanel: View {
+    @ObservedObject var board: Board
+
+    var body: some View {
+        VStack(spacing: 5) {
+            if let mic = board.mic, board.full {
+                HStack {
+                    Image(systemName: mic.state == .recording ? "record.circle.fill" : "mic.fill")
+                        .foregroundStyle(mic.state == .recording ? Color.red : Color.lagoon)
+                    Text(mic.host ?? "روی گوشی").lineLimit(1).minimumScaleFactor(0.65)
+                    Text(mic.language.uppercased()).font(.caption.bold())
+                    Spacer()
+                    Button("خاموش") { board.send(.close) }.foregroundStyle(.red)
+                }.font(.caption)
+                if mic.state == .result {
+                    ScrollView {
+                        Text(mic.text).frame(maxWidth: .infinity, alignment: .leading)
+                            .environment(
+                                \.layoutDirection, Writing.rtl(mic.text, fallback: true) ? .rightToLeft : .leftToRight)
+                    }
+                } else {
+                    if mic.state == .processing { ProgressView() }
+                    Text(mic.message).font(.subheadline).lineLimit(2).minimumScaleFactor(0.75)
+                    if mic.state == .recording || mic.state == .paused {
+                        Text(String(format: "%02d:%02d", mic.seconds / 60, mic.seconds % 60))
+                            .font(.title3.monospacedDigit().bold()).environment(\.layoutDirection, .leftToRight)
+                    }
+                }
+                if !board.notice.isEmpty { Text(board.notice).font(.caption).foregroundStyle(.red) }
+                HStack(spacing: 10) {
+                    if mic.state != .ready {
+                        Button("حذف") { board.send(.cancel) }.foregroundStyle(.red)
+                    }
+                    if mic.state == .recording || mic.state == .paused {
+                        Button(mic.state == .paused ? "ادامه" : "مکث") {
+                            board.send(mic.state == .paused ? .resume : .pause)
+                        }.disabled(mic.seconds >= 300)
+                    }
+                    Spacer()
+                    switch mic.state {
+                    case .recording, .paused:
+                        action(mic.host == nil ? "توقف و تبدیل" : "توقف و ارسال") { board.send(.finish) }
+                    case .failed:
+                        action(mic.host == nil ? "تلاش دوباره" : "ارسال دوباره") { board.send(.retry) }
+                    case .processing: EmptyView()
+                    case .result: action("درج متن") { board.insertTranscript(mic) }
+                    case .ready: action("شروع ضبط") { board.send(.record) }
+                    }
+                }.lineLimit(1).minimumScaleFactor(0.75)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 9) {
+                        if !board.voice.isEmpty {
+                            Button("درج متن ارسالی از اپ") {
+                                board.type(board.voice)
+                                board.open(.keys)
+                            }.buttonStyle(.borderedProminent)
+                            Text(board.voice).lineLimit(3)
+                        }
+                        Label("دیکته با کیبورد", systemImage: "mic.fill").bold()
+                        Text(
+                            board.full
+                                ? "در VazheKey گزینهٔ «فعال‌سازی دیکتهٔ کیبورد» را بزنید. به اینجا برگردید و روی میکروفون بزنید. پس از سه دقیقه بی‌کاری، میکروفون خاموش می‌شود."
+                                : "برای کنترل ضبط از کیبورد، در تنظیمات کیبورد آیفون Allow Full Access را روشن کنید. بدون آن، در VazheKey ضبط کنید و «ارسال به کیبورد» را بزنید."
+                        )
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+        .font(.subheadline)
+        .padding(.horizontal, 12)
+        .environment(\.layoutDirection, .rightToLeft)
+        .disabled(board.pendingMic)
+        .task { await board.followMic() }
+    }
+
+    private func action(_ label: String, run: @escaping () -> Void) -> some View {
+        Button(label, action: run).buttonStyle(.borderedProminent).tint(.lagoon)
+    }
+}
