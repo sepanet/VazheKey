@@ -44,4 +44,5 @@ jobs:
           test -x "$app/VazheKey"
           test -x "$extension/VazheKeyboard"
           test -s "$extension/fa.txt"
+          test "$(plutil -extract ITSAppUsesNonExemptEncryption raw -expect bool "$app/Info.plist")" = false
           test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$extension/Info.plist")" = com.apple.keyboard-service
