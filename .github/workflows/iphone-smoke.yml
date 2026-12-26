@@ -29,15 +29,40 @@ jobs:
           app=DerivedData/Build/Products/Debug-iphonesimulator/VazheKey.app
           xcrun simctl install "$device" "$app"
           id=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
+          # A running process can still be on the blank launch screen on a
+          # cold CI simulator. Wait for the app's teal controls before saving.
+          cat > "$RUNNER_TEMP/ready.swift" <<'SWIFT'
+          import AppKit
+          let data = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
+          guard let image = NSBitmapImageRep(data: data) else { exit(1) }
+          var count = 0
+          for x in stride(from: 0, to: image.pixelsWide, by: 16) {
+              for y in stride(from: 0, to: image.pixelsHigh, by: 16) {
+                  guard let c = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                  if c.redComponent < 0.11, (0.36...0.55).contains(c.greenComponent),
+                     (0.32...0.50).contains(c.blueComponent) { count += 1 }
+              }
+          }
+          exit(count > 75 ? 0 : 1)
+          SWIFT
+          swiftc "$RUNNER_TEMP/ready.swift" -o "$RUNNER_TEMP/ready"
           mkdir -p snapshots
           capture() {
             local name="$1"
             shift
             local pid
             pid=$(xcrun simctl launch --terminate-running-process "$device" "$id" "$@" | awk '{print $NF}')
-            sleep 7
-            kill -0 "$pid"
-            xcrun simctl io "$device" screenshot "snapshots/$name.png"
+            for attempt in {1..15}; do
+              sleep 10
+              kill -0 "$pid"
+              xcrun simctl io "$device" screenshot "$RUNNER_TEMP/$name.png"
+              if "$RUNNER_TEMP/ready" "$RUNNER_TEMP/$name.png"; then
+                cp "$RUNNER_TEMP/$name.png" "snapshots/$name.png"
+                return
+              fi
+            done
+            echo "::error::Timed out waiting for $name to render"
+            return 1
           }
           capture introduction
           capture writing -introCompleted YES
