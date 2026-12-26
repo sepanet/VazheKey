@@ -16,3 +16,11 @@
 - [سطح دسترسی و خواندن فضای مشترک](https://developer.apple.com/documentation/uikit/configuring-open-access-for-a-custom-keyboard)
 - [تعامل با متن](https://developer.apple.com/documentation/uikit/handling-text-interactions-in-custom-keyboards) و [متن انتخاب‌شده](https://developer.apple.com/documentation/uikit/uitextdocumentproxy/selectedtext)
 - [مدل زبانی محلی اپل](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel)
+
+## میکروفون Letterly روی آیفون چطور کار می‌کند؟
+
+[راهنمای کیبورد Letterly](https://help.letterly.app/keyboard/) شروع ضبط، توقف، لغو و درج متن در محل نشانگر را توضیح می‌دهد. [راهنمای راه‌اندازی](https://help.letterly.app/set-up-dictation/) هم به دسترسی میکروفون در اپ و فعال‌سازی Full Access برای افزونه اشاره می‌کند. طبق [توضیح جابه‌جایی بین اپ‌ها](https://help.letterly.app/dictation-switches-to-letterly/)، هنگام شروع دیکته ممکن است آیفون لحظه‌ای وارد Letterly شود و به اپ مقصد برگردد. در [یادداشت‌های انتشار](https://letterly.app/updates/) تنظیم زمان آماده‌بودن میکروفون هم آمده است.
+
+محدودیت میکروفون مربوط به فرایند افزونه است. می‌توان دکمه‌ها و وضعیت ضبط را در کیبورد نشان داد، مسئولیت دسترسی به میکروفون را به اپ اصلی سپرد و متن نهایی را از طریق رابط کیبورد درج کرد. اپل در [مستندات ضبط صدا](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/record) توضیح می‌دهد که برای ادامهٔ ضبط فعال هنگام رفتن اپ به پس‌زمینه، باید حالت پس‌زمینهٔ audio تعریف شود. روش دقیق ارتباط داخلی Letterly و بازگشت بین اپ‌ها در این راهنماها منتشر نشده است.
+
+در نسخهٔ ۰٫۱ واژه‌کلید ضبط در اپ انجام می‌شود و هنگام رفتن به پس‌زمینه مکث می‌کند. پنل موج صدا آخرین متن ارسالی را برای درج نشان می‌دهد. این نسخه از کیبورد ضبط پس‌زمینه را کنترل نمی‌کند.

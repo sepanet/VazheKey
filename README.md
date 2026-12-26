@@ -2,7 +2,7 @@
 
 کیبورد فارسی‌محور برای iPhone و iPad با اپ همراه ضبط و ویرایش. این پروژه مستقل است و وابستگی تجاری به Letterly ندارد.
 
-**وضعیت ۰٫۱** — سورس توسعه برای iOS 18 و بالاتر. هر ۱۵ تست هستهٔ Swift در [GitHub Actions](https://github.com/sepanet/VazheKey/actions/runs/51925814161/job/160543419944) روی لینوکس موفق شده‌اند. ساخت با Xcode، امضای اپ، اجرای افزونه، مدل‌های گفتار و اتصال زنده به سرویس‌ها هنوز به تأیید روی دستگاه نیاز دارند. این بسته IPA نیست.
+**وضعیت ۰٫۱** — پروژه برای iOS 18 و بالاتر است. هر ۱۵ تست هستهٔ Swift در GitHub Actions موفق شده‌اند. ساخت اپ و کیبورد برای شبیه‌ساز با [Xcode 16.4](https://github.com/sepanet/VazheKey/actions/runs/51925565894) و [Xcode 26.6](https://github.com/sepanet/VazheKey/actions/runs/51925814161) تأیید شده است. این بررسی شامل امضای توزیع، اجرای روی آیفون، آزمون دقت مدل‌های گفتار یا آزمایش زندهٔ سرویس‌ها نمی‌شود.
 
 [راهنمای اتصال و انتشار در TestFlight](docs/testflight.fa.md) · [اجراهای GitHub Actions](https://github.com/sepanet/VazheKey/actions)
 
