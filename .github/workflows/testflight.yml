@@ -1,6 +1,14 @@
 name: TestFlight
 on:
   workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: GitHub-hosted Mac for verification and signing
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-26-intel
 
 permissions:
   contents: read
@@ -39,11 +47,13 @@ jobs:
   verify:
     needs: setup
     uses: ./.github/workflows/ios.yml
+    with:
+      macos_runner: ${{ inputs.macos_runner }}
 
   upload:
     name: Sign and upload to App Store Connect
     needs: verify
-    runs-on: macos-26
+    runs-on: ${{ inputs.macos_runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
