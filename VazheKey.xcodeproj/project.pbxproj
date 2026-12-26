@@ -1,0 +1,523 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+		078F4C0198EB029ABF46C6C4 = {
+			isa = PBXFileReference;
+			path = "App/Setup.swift";
+			sourceTree = "<group>";
+			lastKnownFileType = sourcecode.swift;
+		};
+		3F1229A93A83E51A74131CBF = {
+			isa = PBXFileReference;
+			path = "App/VazheKey.swift";
+			sourceTree = "<group>";
+			lastKnownFileType = sourcecode.swift;
+		};
+		96BEC2647423DA829652D0D5 = {
+			isa = PBXFileReference;
+			path = "App/Voice.swift";
+			sourceTree = "<group>";
+			lastKnownFileType = sourcecode.swift;
+		};
+		0D04BFEB7D64B71C74FC925C = {
+			isa = PBXGroup;
+			name = App;
+			children = (078F4C0198EB029ABF46C6C4, 3F1229A93A83E51A74131CBF, 96BEC2647423DA829652D0D5, );
+			sourceTree = "<group>";
+		};
+		B9F518D80B5F6753C8C18023 = {
+			isa = PBXFileReference;
+			path = "Keyboard/KeyboardController.swift";
+			sourceTree = "<group>";
+			lastKnownFileType = sourcecode.swift;
+		};
+		C001365CEA3C2C2EE73805F0 = {
+			isa = PBXFileReference;
+			path = "Keyboard/Keys.swift";
+			sourceTree = "<group>";
+			lastKnownFileType = sourcecode.swift;
+		};
+		2316810A5DE343DD59D15E5F = {
+			isa = PBXGroup;
+			name = Keyboard;
+			children = (B9F518D80B5F6753C8C18023, C001365CEA3C2C2EE73805F0, );
+			sourceTree = "<group>";
+		};
+		71770F60E1A7C243F520CBBE = {
+			isa = PBXFileReference;
+			path = "Shared/Editing.swift";
+			sourceTree = "<group>";
+			lastKnownFileType = sourcecode.swift;
+		};
+		B8DC69272EEDFA2525E9793B = {
+			isa = PBXFileReference;
+			path = "Shared/ShelfView.swift";
+			sourceTree = "<group>";
+			lastKnownFileType = sourcecode.swift;
+		};
+		1A8CE73BDECF117418679045 = {
+			isa = PBXFileReference;
+			path = "Shared/Store.swift";
+			sourceTree = "<group>";
+			lastKnownFileType = sourcecode.swift;
+		};
+		E3C4B39D6D5013477C98CD58 = {
+			isa = PBXGroup;
+			name = Shared;
+			children = (71770F60E1A7C243F520CBBE, B8DC69272EEDFA2525E9793B, 1A8CE73BDECF117418679045, );
+			sourceTree = "<group>";
+		};
+		7AAB259EB3CCDCA283F3C48F = {
+			isa = PBXFileReference;
+			path = "Core/Engine.swift";
+			sourceTree = "<group>";
+			lastKnownFileType = sourcecode.swift;
+		};
+		42093B055044AA2F2EBE146A = {
+			isa = PBXFileReference;
+			path = "Core/Language.swift";
+			sourceTree = "<group>";
+			lastKnownFileType = sourcecode.swift;
+		};
+		E989B8B7C1FA7F0CE03B0DF6 = {
+			isa = PBXFileReference;
+			path = "Core/Lexicon.swift";
+			sourceTree = "<group>";
+			lastKnownFileType = sourcecode.swift;
+		};
+		70EA1983C983DEACC1B61805 = {
+			isa = PBXGroup;
+			name = Core;
+			children = (7AAB259EB3CCDCA283F3C48F, 42093B055044AA2F2EBE146A, E989B8B7C1FA7F0CE03B0DF6, );
+			sourceTree = "<group>";
+		};
+		B16B6325BA8F1CFBCC279108 = {
+			isa = PBXFileReference;
+			path = "App/Assets.xcassets";
+			sourceTree = "<group>";
+			lastKnownFileType = folder.assetcatalog;
+		};
+		0B1C71BDAFA77CCA663D0969 = {
+			isa = PBXFileReference;
+			path = "Config/PrivacyInfo.xcprivacy";
+			sourceTree = "<group>";
+			lastKnownFileType = text.xml;
+		};
+		D49BE735C5AA305A83BF4866 = {
+			isa = PBXFileReference;
+			path = "Resources/Hazm.txt";
+			sourceTree = "<group>";
+			lastKnownFileType = text;
+		};
+		9D3864395BA17A596BCDCE4A = {
+			isa = PBXFileReference;
+			path = "Resources/WhisperKit.txt";
+			sourceTree = "<group>";
+			lastKnownFileType = text;
+		};
+		D82B6080C337CDEDC33778BD = {
+			isa = PBXFileReference;
+			path = "Resources/fa.txt";
+			sourceTree = "<group>";
+			lastKnownFileType = text;
+		};
+		E89B30AA1DC30A6AD8C34610 = {
+			isa = PBXGroup;
+			name = Resources;
+			children = (B16B6325BA8F1CFBCC279108, D82B6080C337CDEDC33778BD, D49BE735C5AA305A83BF4866, 9D3864395BA17A596BCDCE4A, 0B1C71BDAFA77CCA663D0969, );
+			sourceTree = "<group>";
+		};
+		4B317A5A064C26189B6D5E1F = {
+			isa = PBXFileReference;
+			path = "Config/Project.xcconfig";
+			sourceTree = "<group>";
+			lastKnownFileType = text.xcconfig;
+		};
+		FE897CB5DC9E6EA1DC7A2FC5 = {
+			isa = PBXFileReference;
+			path = "Config/Shared.entitlements";
+			sourceTree = "<group>";
+			lastKnownFileType = text.plist.entitlements;
+		};
+		08BD9A3D3FC0C2FD4A18DAF0 = {
+			isa = PBXFileReference;
+			path = "Config/App.plist";
+			sourceTree = "<group>";
+			lastKnownFileType = text.plist.xml;
+		};
+		E506B66E215C0C6C59F474BF = {
+			isa = PBXFileReference;
+			path = "Config/Keyboard.plist";
+			sourceTree = "<group>";
+			lastKnownFileType = text.plist.xml;
+		};
+		87E89ABB4C1C551FE08D355D = {
+			isa = PBXGroup;
+			name = Config;
+			children = (4B317A5A064C26189B6D5E1F, FE897CB5DC9E6EA1DC7A2FC5, 08BD9A3D3FC0C2FD4A18DAF0, E506B66E215C0C6C59F474BF, );
+			sourceTree = "<group>";
+		};
+		73EBF6644258C120893E685D = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				MARKETING_VERSION = 0.1.0;
+				CURRENT_PROJECT_VERSION = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+			};
+			baseConfigurationReference = 4B317A5A064C26189B6D5E1F;
+		};
+		0B0C687DF8B6B8DC790B519C = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				MARKETING_VERSION = 0.1.0;
+				CURRENT_PROJECT_VERSION = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+			};
+			baseConfigurationReference = 4B317A5A064C26189B6D5E1F;
+		};
+		76F8DEC3DFE0BDB465198890 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (73EBF6644258C120893E685D, 0B0C687DF8B6B8DC790B519C, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		792005B463BCB974EC430BA8 = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/argmaxinc/WhisperKit.git";
+			requirement = {
+				kind = exactVersion;
+				version = 0.13.1;
+			};
+		};
+		A51339D44F753906AB64F766 = {
+			isa = XCSwiftPackageProductDependency;
+			package = 792005B463BCB974EC430BA8;
+			productName = WhisperKit;
+		};
+		F6BA87C40935AEDC3538BC68 = {
+			isa = PBXFileReference;
+			explicitFileType = "wrapper.app-extension";
+			includeInIndex = 0;
+			path = VazheKeyboard.appex;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		638CA1AFE09CB32ADE6EE4DB = {
+			isa = PBXBuildFile;
+			fileRef = B9F518D80B5F6753C8C18023;
+		};
+		F6FBC2B6647D75E451C4012B = {
+			isa = PBXBuildFile;
+			fileRef = C001365CEA3C2C2EE73805F0;
+		};
+		161B0320B1AD85E11982EBA2 = {
+			isa = PBXBuildFile;
+			fileRef = 71770F60E1A7C243F520CBBE;
+		};
+		981F5D8008013197DE978557 = {
+			isa = PBXBuildFile;
+			fileRef = B8DC69272EEDFA2525E9793B;
+		};
+		C1883B6C871964560EAD0555 = {
+			isa = PBXBuildFile;
+			fileRef = 1A8CE73BDECF117418679045;
+		};
+		FF337A53794860817163AC2B = {
+			isa = PBXBuildFile;
+			fileRef = 7AAB259EB3CCDCA283F3C48F;
+		};
+		43375456F250685A35B90310 = {
+			isa = PBXBuildFile;
+			fileRef = 42093B055044AA2F2EBE146A;
+		};
+		B9CB6BB0D13649041E915E9E = {
+			isa = PBXBuildFile;
+			fileRef = E989B8B7C1FA7F0CE03B0DF6;
+		};
+		EDB09BF5C2A4EC95D7F29243 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (638CA1AFE09CB32ADE6EE4DB, F6FBC2B6647D75E451C4012B, 161B0320B1AD85E11982EBA2, 981F5D8008013197DE978557, C1883B6C871964560EAD0555, FF337A53794860817163AC2B, 43375456F250685A35B90310, B9CB6BB0D13649041E915E9E, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7B347FA80039589EF2CDEB47 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9F0601F81B6B236961C6953B = {
+			isa = PBXBuildFile;
+			fileRef = D82B6080C337CDEDC33778BD;
+		};
+		4917B50405964DBC2C54F797 = {
+			isa = PBXBuildFile;
+			fileRef = D49BE735C5AA305A83BF4866;
+		};
+		86AB602C01324D3C45630058 = {
+			isa = PBXBuildFile;
+			fileRef = 0B1C71BDAFA77CCA663D0969;
+		};
+		AB61A45A67A7C988DA58CEE3 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (9F0601F81B6B236961C6953B, 4917B50405964DBC2C54F797, 86AB602C01324D3C45630058, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9BF285AA84AB7A3461736E43 = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				INFOPLIST_FILE = "Config/Keyboard.plist";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				CODE_SIGN_ENTITLEMENTS = "Config/Shared.entitlements";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BASE_ID).keyboard";
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				SKIP_INSTALL = YES;
+			};
+			baseConfigurationReference = 4B317A5A064C26189B6D5E1F;
+		};
+		0DA7A2E077043492AC395BDB = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				INFOPLIST_FILE = "Config/Keyboard.plist";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				CODE_SIGN_ENTITLEMENTS = "Config/Shared.entitlements";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BASE_ID).keyboard";
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				SKIP_INSTALL = YES;
+			};
+			baseConfigurationReference = 4B317A5A064C26189B6D5E1F;
+		};
+		A0815D2DC938EA177F406C15 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (9BF285AA84AB7A3461736E43, 0DA7A2E077043492AC395BDB, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		1DA3B41E82838640CC95A322 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A0815D2DC938EA177F406C15;
+			buildPhases = (EDB09BF5C2A4EC95D7F29243, 7B347FA80039589EF2CDEB47, AB61A45A67A7C988DA58CEE3, );
+			buildRules = ();
+			dependencies = ();
+			name = VazheKeyboard;
+			packageProductDependencies = ();
+			productName = VazheKeyboard;
+			productReference = F6BA87C40935AEDC3538BC68;
+			productType = "com.apple.product-type.app-extension";
+		};
+		F4B71CFA84F61D52B046A4E2 = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = VazheKey.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		3BD282E39B7A6FE5E8DC736D = {
+			isa = PBXBuildFile;
+			fileRef = 078F4C0198EB029ABF46C6C4;
+		};
+		B86F2B851958DEF56DE0252A = {
+			isa = PBXBuildFile;
+			fileRef = 3F1229A93A83E51A74131CBF;
+		};
+		07F83BE02FD3B473AD5E6D25 = {
+			isa = PBXBuildFile;
+			fileRef = 96BEC2647423DA829652D0D5;
+		};
+		C411653819AF8B119BE20824 = {
+			isa = PBXBuildFile;
+			fileRef = 71770F60E1A7C243F520CBBE;
+		};
+		CBFBCD3A512DC34146AF23C2 = {
+			isa = PBXBuildFile;
+			fileRef = B8DC69272EEDFA2525E9793B;
+		};
+		4F7C5381D3B424DEF619786E = {
+			isa = PBXBuildFile;
+			fileRef = 1A8CE73BDECF117418679045;
+		};
+		705404CCCD74FE18766B6A3B = {
+			isa = PBXBuildFile;
+			fileRef = 7AAB259EB3CCDCA283F3C48F;
+		};
+		BF38BD8B7AC253D5D896F44B = {
+			isa = PBXBuildFile;
+			fileRef = 42093B055044AA2F2EBE146A;
+		};
+		1A6D7BEB49A75A43A982A6C8 = {
+			isa = PBXBuildFile;
+			fileRef = E989B8B7C1FA7F0CE03B0DF6;
+		};
+		0519D4CED844D618A9A44D58 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (3BD282E39B7A6FE5E8DC736D, B86F2B851958DEF56DE0252A, 07F83BE02FD3B473AD5E6D25, C411653819AF8B119BE20824, CBFBCD3A512DC34146AF23C2, 4F7C5381D3B424DEF619786E, 705404CCCD74FE18766B6A3B, BF38BD8B7AC253D5D896F44B, 1A6D7BEB49A75A43A982A6C8, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BA220314C16E8D2CC3EDDB9A = {
+			isa = PBXBuildFile;
+			productRef = A51339D44F753906AB64F766;
+		};
+		E13B4F6DF0E9CDF9E58D404D = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (BA220314C16E8D2CC3EDDB9A, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CAE48E3FB54D3074C3CE4CA5 = {
+			isa = PBXBuildFile;
+			fileRef = B16B6325BA8F1CFBCC279108;
+		};
+		6D23723B98B3A77719229F82 = {
+			isa = PBXBuildFile;
+			fileRef = 9D3864395BA17A596BCDCE4A;
+		};
+		54127E91AD13CFA619A421FB = {
+			isa = PBXBuildFile;
+			fileRef = D49BE735C5AA305A83BF4866;
+		};
+		C416792E7BC2D41035F07586 = {
+			isa = PBXBuildFile;
+			fileRef = 0B1C71BDAFA77CCA663D0969;
+		};
+		329F05E55D56F3D40CAC7AD0 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (CAE48E3FB54D3074C3CE4CA5, 6D23723B98B3A77719229F82, 54127E91AD13CFA619A421FB, C416792E7BC2D41035F07586, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1241936D4DD3AAD68FE7BFBD = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4813494D137E1631BBA301D5;
+			proxyType = 1;
+			remoteGlobalIDString = 1DA3B41E82838640CC95A322;
+			remoteInfo = VazheKeyboard;
+		};
+		8CE3E71EF8635D2BF27913BB = {
+			isa = PBXTargetDependency;
+			target = 1DA3B41E82838640CC95A322;
+			targetProxy = 1241936D4DD3AAD68FE7BFBD;
+		};
+		8A1EED22144C3F04485A69EE = {
+			isa = PBXBuildFile;
+			fileRef = F6BA87C40935AEDC3538BC68;
+			settings = {
+				ATTRIBUTES = (RemoveHeadersOnCopy, );
+			};
+		};
+		5B117BD60A47603F8FFA210A = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (8A1EED22144C3F04485A69EE, );
+			runOnlyForDeploymentPostprocessing = 0;
+			name = "Embed App Extensions";
+			dstPath = "";
+			dstSubfolderSpec = 13;
+		};
+		F18847ED901EF36634A7CA6F = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				INFOPLIST_FILE = "Config/App.plist";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				CODE_SIGN_ENTITLEMENTS = "Config/Shared.entitlements";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BASE_ID)";
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", );
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+			};
+			baseConfigurationReference = 4B317A5A064C26189B6D5E1F;
+		};
+		6E4D1E7E97A4CE571601349C = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				INFOPLIST_FILE = "Config/App.plist";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				CODE_SIGN_ENTITLEMENTS = "Config/Shared.entitlements";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BASE_ID)";
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", );
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+			};
+			baseConfigurationReference = 4B317A5A064C26189B6D5E1F;
+		};
+		05FE6B5838EB76117F651645 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (F18847ED901EF36634A7CA6F, 6E4D1E7E97A4CE571601349C, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		CCD19CF2441D6E1E824E29E6 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 05FE6B5838EB76117F651645;
+			buildPhases = (0519D4CED844D618A9A44D58, E13B4F6DF0E9CDF9E58D404D, 329F05E55D56F3D40CAC7AD0, 5B117BD60A47603F8FFA210A, );
+			buildRules = ();
+			dependencies = (8CE3E71EF8635D2BF27913BB, );
+			name = VazheKey;
+			packageProductDependencies = (A51339D44F753906AB64F766, );
+			productName = VazheKey;
+			productReference = F4B71CFA84F61D52B046A4E2;
+			productType = "com.apple.product-type.application";
+		};
+		4EDC8BFAFC6BD936B849F38C = {
+			isa = PBXGroup;
+			name = Products;
+			children = (F6BA87C40935AEDC3538BC68, F4B71CFA84F61D52B046A4E2, );
+			sourceTree = "<group>";
+		};
+		36736CEC2B9F8249002F0011 = {
+			isa = PBXGroup;
+			name = VazheKey;
+			children = (0D04BFEB7D64B71C74FC925C, 2316810A5DE343DD59D15E5F, E3C4B39D6D5013477C98CD58, 70EA1983C983DEACC1B61805, E89B30AA1DC30A6AD8C34610, 87E89ABB4C1C551FE08D355D, 4EDC8BFAFC6BD936B849F38C, );
+			sourceTree = "<group>";
+		};
+		4813494D137E1631BBA301D5 = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1620;
+			};
+			buildConfigurationList = 76F8DEC3DFE0BDB465198890;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (en, Base, fa, );
+			mainGroup = 36736CEC2B9F8249002F0011;
+			packageReferences = (792005B463BCB974EC430BA8, );
+			productRefGroup = 4EDC8BFAFC6BD936B849F38C;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (CCD19CF2441D6E1E824E29E6, 1DA3B41E82838640CC95A322, );
+		};
+	};
+	rootObject = 4813494D137E1631BBA301D5;
+}

@@ -1,0 +1,257 @@
+import SwiftUI
+
+struct Setup: View {
+    @Binding var prefs: Preferences
+    @State private var addingLanguage = false
+    @State private var addingEngine = false
+    @State private var issue = ""
+
+    var body: some View {
+        Form {
+            Section {
+                NavigationLink {
+                    Guide()
+                } label: {
+                    Label("فعال‌سازی کیبورد و حریم خصوصی", systemImage: "lock.shield")
+                }
+            }
+            Section {
+                Toggle("پیشنهاد واژه", isOn: $prefs.suggestions)
+                Toggle("اصلاح خودکار با فاصله", isOn: $prefs.correction)
+                Toggle("اعداد فارسی", isOn: $prefs.usePersianDigits)
+                Toggle("علامت جهت برای زبان‌های راست‌چین", isOn: $prefs.directionMark)
+                TextField("واژه‌های شخصی با فاصله", text: $prefs.personalWords, axis: .vertical)
+                    .autocorrectionDisabled().lineLimit(1...4)
+            } header: {
+                Text("نوشتن")
+            } footer: {
+                Text(
+                    "اصلاح محدود به خطاهای رایج فارسی و انگلیسی است. با حذف بلافاصله پس از اصلاح، واژه برمی‌گردد. واژه‌های شخصی اصلاح نمی‌شوند. علامت نامرئی RLM در شروع پاراگراف همراه متن کپی می‌شود."
+                )
+            }
+            Section {
+                ForEach(prefs.languages) { item in
+                    HStack {
+                        Text(item.name)
+                        Spacer()
+                        Text(item.id).foregroundStyle(.secondary)
+                        Button(role: .destructive) {
+                            prefs.languages.removeAll { $0.id == item.id }
+                        } label: {
+                            Image(systemName: "minus.circle")
+                        }.disabled(prefs.languages.count == 1).buttonStyle(.borderless)
+                    }
+                }
+                Menu("افزودن زبان") {
+                    ForEach(Language.presets.filter { item in !prefs.languages.contains { $0.id == item.id } }) {
+                        item in
+                        Button(item.name) { prefs.languages.append(item) }
+                    }
+                    Button("چیدمان اختصاصی") { addingLanguage = true }
+                }
+            } header: {
+                Text("زبان‌های فعال")
+            } footer: {
+                Text(
+                    "با دکمهٔ کد زبان زیر کلیدها جابه‌جا شوید. افزودن چیدمان به‌تنهایی پشتیبانی مدل گفتار یا ترجمه را تغییر نمی‌دهد."
+                )
+            }
+            Section {
+                Picker("موتور پیش‌فرض", selection: $prefs.currentEngine) {
+                    ForEach([Engine.rules, .apple] + prefs.engines) { item in Text(item.name).tag(item.id) }
+                }
+                ForEach(prefs.engines) { engine in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(engine.name)
+                            Text(engine.destination?.host ?? "").font(.caption).foregroundStyle(.secondary)
+                            Text(engine.model).font(.caption2)
+                        }
+                        Spacer()
+                        Button(role: .destructive) {
+                            do {
+                                try Vault.set("", id: engine.id)
+                                if prefs.currentEngine == engine.id { prefs.currentEngine = Engine.rules.id }
+                                prefs.engines.removeAll { $0.id == engine.id }
+                            } catch { issue = error.localizedDescription }
+                        } label: {
+                            Image(systemName: "trash")
+                        }.buttonStyle(.borderless)
+                    }
+                }
+                Button("افزودن موتور یا سرور اختصاصی") { addingEngine = true }
+                if !issue.isEmpty { Text(issue).foregroundStyle(.red) }
+            } header: {
+                Text("ویرایش و ترجمه")
+            } footer: {
+                Text(
+                    "پاک‌سازی آفلاین قاعده‌محور است. Apple Intelligence به دستگاه سازگار، iOS 26، مدل آماده و زبان پشتیبانی‌شده نیاز دارد. فارسی ممکن است در دسترس نباشد. تغییر خودکار به سرویس اینترنتی انجام نمی‌شود."
+                )
+            }
+            Section("مجوزها") {
+                ForEach(["Hazm", "WhisperKit"], id: \.self) { name in
+                    NavigationLink(name) {
+                        ScrollView {
+                            if let file = Bundle.main.url(forResource: name, withExtension: "txt"),
+                                let text = try? String(contentsOf: file, encoding: .utf8)
+                            {
+                                Text(text).font(.caption).padding().environment(\.layoutDirection, .leftToRight)
+                            }
+                        }.navigationTitle(name)
+                    }
+                }
+            }
+        }
+        .navigationTitle("تنظیمات")
+        .sheet(isPresented: $addingLanguage) { NewLanguage(prefs: $prefs) }
+        .sheet(isPresented: $addingEngine) { NewEngine(prefs: $prefs) }
+    }
+}
+
+struct Guide: View {
+    @Environment(\.dismiss) var dismiss
+    var body: some View {
+        List {
+            Section("۱  •  افزودن کیبورد") {
+                Text("Settings → General → Keyboard → Keyboards → Add New Keyboard → VazheKey")
+                    .environment(\.layoutDirection, .leftToRight)
+                Text(
+                    "در ویرایشگر، کرهٔ زمین را نگه دارید و واژه‌کلید را انتخاب کنید. فیلدهای رمز و بعضی اپ‌ها فقط کیبورد سیستم را می‌پذیرند."
+                )
+            }
+            Section("۲  •  دسترسی کامل، اختیاری") {
+                Text(
+                    "برای تایپ، پیشنهادها، پاک‌سازی و خواندن متن ارسالی لازم نیست. برای افزودن و تغییر کلیپ‌ها در کیبورد یا اتصال مستقیم کیبورد به سرور، Allow Full Access لازم است. می‌توانید این کارها را در اپ همراه هم انجام دهید."
+                )
+                Text(
+                    "تاریخچهٔ تایپ جمع‌آوری نمی‌شود. وارد کردن کلیپ‌ها دستی است. متن‌های سنجاق‌شده و متن ارسالی به کیبورد تا زمان حذف یا جایگزینی می‌مانند. اطلاعات حساس را ذخیره نکنید."
+                )
+            }
+            Section("۳  •  گفتار فارسی") {
+                Text(
+                    "در نوشتن، مدل چندزبانه را بگیرید. FA را انتخاب کنید، ضبط و سپس تبدیل را بزنید. متن را بررسی و به کیبورد ارسال کنید. در اپ مقصد، موج صدا و سپس درج متن را بزنید. ضبط مستقیم در افزونه ممکن نیست."
+                )
+            }
+            Section("۴  •  هوش مصنوعی") {
+                Text(
+                    "متن را در برنامهٔ مقصد انتخاب کنید، AI را بزنید، موتور و عملیات را برگزینید. پیش‌نمایش را بخوانید، سپس جایگزینی را بزنید. برای ترجمهٔ اپل در ویرایشگر، زبان‌های قابل‌دانلود را از تنظیمات Translate بگیرید."
+                )
+            }
+        }.navigationTitle("راه‌اندازی").toolbar { Button("بستن") { dismiss() } }
+    }
+}
+
+private struct NewLanguage: View {
+    @Binding var prefs: Preferences
+    @Environment(\.dismiss) var dismiss
+    @State private var code = ""
+    @State private var label = ""
+    @State private var rtl = false
+    @State private var rows = ["", "", ""]
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("نام زبان", text: $label)
+                TextField("کد زبان، مانند it", text: $code)
+                Toggle("راست‌به‌چپ", isOn: $rtl)
+                Section("ردیف‌ها از چپ به راست، هر ردیف ۱ تا ۱۲ کلید") {
+                    ForEach(0..<3, id: \.self) { i in
+                        TextField("ردیف \(i + 1)", text: $rows[i]).environment(\.layoutDirection, .leftToRight)
+                    }
+                }
+                if let language = Language.custom(code: code, name: label, rtl: rtl, rows: rows),
+                    !prefs.languages.contains(where: { $0.id == language.id })
+                {
+                    Button("افزودن") {
+                        prefs.languages.append(language)
+                        dismiss()
+                    }
+                } else {
+                    Text("نام، کد یکتا و سه ردیف بدون فاصله وارد کنید.").font(.caption)
+                }
+            }.autocorrectionDisabled().textInputAutocapitalization(.never).navigationTitle("چیدمان تازه")
+        }
+    }
+}
+
+private struct NewEngine: View {
+    @Binding var prefs: Preferences
+    @Environment(\.dismiss) var dismiss
+    @State private var name = ""
+    @State private var kind = Engine.Kind.chat
+    @State private var url = ""
+    @State private var key = ""
+    @State private var model = ""
+    @State private var message = ""
+    private let samples = [
+        ("OpenAI", "https://api.openai.com/v1/chat/completions"),
+        ("Gemini", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"),
+        ("Anthropic", "https://api.anthropic.com/v1/messages"),
+        ("Ollama", "https://ai.example.org/v1/chat/completions"),
+    ]
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("۱  •  الگو یا اطلاعات سرور خودتان") {
+                    Menu("پر کردن از الگو") {
+                        ForEach(samples.indices, id: \.self) { i in
+                            Button(samples[i].0) {
+                                name = samples[i].0
+                                url = samples[i].1
+                                kind = i == 2 ? .anthropic : .chat
+                                key = ""
+                                model = ""
+                            }
+                        }
+                    }
+                    TextField("نام نمایشی", text: $name)
+                    Picker("قالب API", selection: $kind) {
+                        Text("OpenAI Chat").tag(Engine.Kind.chat)
+                        Text("Anthropic Messages").tag(Engine.Kind.anthropic)
+                    }
+                }
+                Section {
+                    TextField("HTTPS endpoint", text: $url, axis: .vertical).keyboardType(.URL)
+                    TextField("Model ID", text: $model)
+                    SecureField("API key", text: $key)
+                } header: {
+                    Text("۲  •  نشانی، شناسهٔ مدل و کلید")
+                } footer: {
+                    Text(
+                        "نشانی کامل HTTPS را وارد کنید. برای Ollama دامنهٔ نمونه را با نشانی امن سرور خود عوض کنید. مدل را از فهرست سرویس یا ollama list بردارید. کلید فقط برای سرور بدون احراز هویت اختیاری است. کلید در Keychain همین دستگاه ذخیره می‌شود."
+                    )
+                }.environment(\.layoutDirection, .leftToRight)
+                Section {
+                    Button("ذخیره و انتخاب موتور") { add() }
+                    if !message.isEmpty { Text(message).foregroundStyle(.red) }
+                } footer: {
+                    Text(
+                        "با زدن «ارسال و اجرا»، متن نمایشی و کلید به همین دامنه ارسال می‌شوند و هزینه و سیاست حریم خصوصی سرویس اعمال می‌شود. از سرور قابل اعتماد استفاده کنید."
+                    )
+                }
+            }
+            .autocorrectionDisabled().textInputAutocapitalization(.never).navigationTitle("موتور جدید")
+        }
+    }
+
+    private func add() {
+        let engine = Engine(
+            id: UUID().uuidString, name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            kind: kind, endpoint: url.trimmingCharacters(in: .whitespacesAndNewlines),
+            model: model.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !engine.name.isEmpty, !engine.model.isEmpty, engine.destination != nil,
+            !prefs.engines.contains(where: { $0.name == engine.name })
+        else {
+            message = "نام یکتا، مدل و نشانی کامل HTTPS بدون پارامتر لازم است."
+            return
+        }
+        do {
+            try Vault.set(key.trimmingCharacters(in: .whitespacesAndNewlines), id: engine.id)
+            prefs.engines.append(engine)
+            prefs.currentEngine = engine.id
+            dismiss()
+        } catch { message = error.localizedDescription }
+    }
+}

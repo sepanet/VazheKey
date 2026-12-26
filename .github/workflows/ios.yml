@@ -1,0 +1,24 @@
+name: iOS
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test Swift core
+        run: swift test
+      - name: Check property lists
+        run: plutil -lint Config/*.plist Config/*.entitlements Config/*.xcprivacy VazheKey.xcodeproj/project.pbxproj
+      - name: Build app and embedded keyboard without signing
+        run: |
+          xcodebuild -version
+          xcodebuild -project VazheKey.xcodeproj -scheme VazheKey \
+            -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO build
+          test -d DerivedData/Build/Products/Debug-iphonesimulator/VazheKey.app/PlugIns/VazheKeyboard.appex

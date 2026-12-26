@@ -1,0 +1,3 @@
+BASE_ID = com.sepanet.VazheKey
+SHARED_GROUP = group.$(BASE_ID)
+#include? "Local.xcconfig"

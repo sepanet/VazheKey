@@ -1,0 +1,292 @@
+import SwiftUI
+import UIKit
+
+@objc(KeyboardController)
+final class KeyboardController: UIInputViewController {
+    private let board = Board()
+    private var height: NSLayoutConstraint?
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        board.owner = self
+        let host = UIHostingController(rootView: Keys(board: board))
+        addChild(host)
+        host.view.backgroundColor = .clear
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(host.view)
+        NSLayoutConstraint.activate([
+            host.view.topAnchor.constraint(equalTo: view.topAnchor),
+            host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            host.view.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+        ])
+        host.didMove(toParent: self)
+        height = view.heightAnchor.constraint(equalToConstant: 314)
+        height?.priority = UILayoutPriority(999)
+        height?.isActive = true
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        board.reload()
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        height?.constant = traitCollection.verticalSizeClass == .compact ? 226 : 314
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        board.reset()
+        super.viewWillDisappear(animated)
+    }
+
+    override func textDidChange(_ textInput: (any UITextInput)?) { board.refresh() }
+    override func selectionDidChange(_ textInput: (any UITextInput)?) { board.refresh() }
+}
+
+@MainActor
+final class Board: ObservableObject {
+    enum Pane { case keys, emoji, clips, edit, voice, options }
+    weak var owner: KeyboardController?
+    var proxy: (any UITextDocumentProxy)? { owner?.textDocumentProxy }
+    @Published var pane: Pane = .keys
+    @Published var prefs = Preferences()
+    @Published var language = Language.persian
+    @Published var shifted = false
+    @Published var symbols = false
+    @Published var suggestions = [String]()
+    @Published var clips = [Clip]()
+    @Published var notice = ""
+    @Published var voice = ""
+    @Published var source = ""
+    @Published var full = false
+    @Published var globe = true
+    private var undo: (original: String, new: String, document: UUID)?
+    private var selectedDocument: UUID?
+    private var beforeSelection: String?
+    private var afterSelection: String?
+    private var lastDocument: UUID?
+    private var lexicon = Lexicon(language: .persian)
+    private var suggestedFor = ""
+    private var search: Task<Void, Never>?
+    private var loadWords: Task<Void, Never>?
+    private let checker = UITextChecker()
+    private var systemLanguage: String?
+    private var restricted: Bool {
+        guard let proxy else { return true }
+        if proxy.isSecureTextEntry == true || proxy.autocorrectionType == .no { return true }
+        switch proxy.keyboardType {
+        case .URL, .emailAddress, .asciiCapable, .numberPad, .decimalPad, .phonePad: return true
+        default: return false
+        }
+    }
+
+    func reset() {
+        search?.cancel()
+        pane = .keys
+        source = ""
+        voice = ""
+        notice = ""
+        clips = []
+        suggestions = []
+        undo = nil
+        beforeSelection = nil
+        afterSelection = nil
+        selectedDocument = nil
+    }
+
+    func reload() {
+        reset()
+        prefs = Store.settings
+        full = owner?.hasFullAccess ?? false
+        globe = owner?.needsInputModeSwitchKey ?? true
+        let code = UserDefaults.standard.string(forKey: "current") ?? "fa"
+        let active = prefs.languages.first { $0.id == code } ?? prefs.languages.first ?? .persian
+        lastDocument = proxy?.documentIdentifier
+        use(active)
+        updateTraits()
+    }
+
+    private func updateTraits() {
+        lastDocument = proxy?.documentIdentifier
+        switch proxy?.keyboardType {
+        case .asciiCapable, .URL, .emailAddress:
+            use(.english, remember: false)
+        case .numberPad, .decimalPad, .numbersAndPunctuation, .phonePad:
+            symbols = true
+        default: break
+        }
+    }
+
+    func use(_ language: Language, remember: Bool = true) {
+        self.language = language
+        owner?.primaryLanguage = language.id
+        if remember { UserDefaults.standard.set(language.id, forKey: "current") }
+        shifted = false
+        symbols = false
+        undo = nil
+        pane = .keys
+        loadWords?.cancel()
+        let personal = prefs.personalWords
+        lexicon = Lexicon(language: language, personal: personal)
+        systemLanguage = UITextChecker.availableLanguages.first { $0 == language.id || $0.hasPrefix(language.id + "_") }
+        if language.id == "fa" {
+            loadWords = Task {
+                let result = await Task.detached(priority: .utility) {
+                    let file = Bundle.main.url(forResource: "fa", withExtension: "txt")
+                    let words = file.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+                    return Lexicon(language: language, personal: personal, dictionary: words)
+                }.value
+                guard !Task.isCancelled else { return }
+                self.lexicon = result
+                self.refresh()
+            }
+        }
+        refresh()
+    }
+
+    func nextLanguage() {
+        let options = prefs.languages
+        guard !options.isEmpty else { return }
+        let index = options.firstIndex(of: language) ?? -1
+        use(options[(index + 1) % options.count])
+    }
+
+    func refresh() {
+        if lastDocument != proxy?.documentIdentifier {
+            reset()
+            updateTraits()
+        }
+        search?.cancel()
+        suggestions = []
+        guard pane == .keys, prefs.suggestions, !restricted, !symbols,
+            proxy?.selectedText?.isEmpty != false, let context = proxy?.documentContextBeforeInput
+        else { return }
+        let token = Writing.token(context)
+        guard !token.isEmpty else { return }
+        search = Task {
+            try? await Task.sleep(nanoseconds: 45_000_000)
+            guard !Task.isCancelled else { return }
+            var extra = [String]()
+            if let systemLanguage, token.count >= 2 {
+                let range = NSRange(token.startIndex..., in: token)
+                extra = checker.completions(forPartialWordRange: range, in: token, language: systemLanguage) ?? []
+            }
+            let lex = lexicon
+            let completions = extra
+            let items = await Task.detached {
+                lex.suggestions(token, extra: completions)
+            }.value
+            if !Task.isCancelled {
+                suggestedFor = token
+                suggestions = items
+            }
+        }
+    }
+
+    func type(_ key: String) {
+        guard let proxy else { return }
+        undo = nil
+        if key == " ", prefs.correction, !restricted, proxy.selectedText?.isEmpty != false,
+            let before = proxy.documentContextBeforeInput
+        {
+            let word = Writing.token(before)
+            if let fixed = lexicon.correction(word) {
+                for _ in word { proxy.deleteBackward() }
+                proxy.insertText(fixed + " ")
+                undo = (word, fixed + " ", proxy.documentIdentifier)
+                refresh()
+                return
+            }
+        }
+        let text = Writing.insertion(
+            key, before: proxy.documentContextBeforeInput,
+            rtl: language.rtl, enabled: prefs.directionMark && !restricted)
+        proxy.insertText(text)
+        if !symbols { shifted = false }
+        refresh()
+    }
+
+    func accept(_ item: String) {
+        guard let proxy, proxy.selectedText?.isEmpty != false, let before = proxy.documentContextBeforeInput else {
+            return
+        }
+        let old = Writing.token(before)
+        guard !old.isEmpty, suggestions.contains(item), old == suggestedFor else { return }
+        for _ in old { proxy.deleteBackward() }
+        proxy.insertText(item + " ")
+        undo = (old, item + " ", proxy.documentIdentifier)
+        refresh()
+    }
+
+    func erase() {
+        guard let proxy else { return }
+        if let undo, undo.document == proxy.documentIdentifier, proxy.selectedText?.isEmpty != false,
+            proxy.documentContextBeforeInput?.hasSuffix(undo.new) == true
+        {
+            for _ in undo.new { proxy.deleteBackward() }
+            proxy.insertText(undo.original)
+        } else {
+            proxy.deleteBackward()
+        }
+        undo = nil
+        refresh()
+    }
+
+    func open(_ item: Pane) {
+        notice = ""
+        source = ""
+        undo = nil
+        beforeSelection = nil
+        afterSelection = nil
+        voice = ""
+        clips = []
+        pane = pane == item ? .keys : item
+        switch pane {
+        case .edit:
+            guard let proxy, proxy.isSecureTextEntry != true else { return }
+            source = proxy.selectedText ?? ""
+            selectedDocument = proxy.documentIdentifier
+            beforeSelection = proxy.documentContextBeforeInput
+            afterSelection = proxy.documentContextAfterInput
+        case .voice: voice = Store.voice
+        case .clips: clips = Store.clips
+        default: break
+        }
+        refresh()
+    }
+
+    func replace(_ result: String) -> Bool {
+        guard let proxy, proxy.documentIdentifier == selectedDocument, !source.isEmpty,
+            proxy.selectedText == source, proxy.documentContextBeforeInput == beforeSelection,
+            proxy.documentContextAfterInput == afterSelection
+        else { return false }
+        proxy.insertText(result)
+        return true
+    }
+
+    func save(_ items: [Clip]) {
+        guard full, Store.write(items, "clips") else {
+            notice = "برای ذخیره از اپ همراه یا دسترسی کامل استفاده کنید."
+            return
+        }
+        clips = items
+    }
+
+    func paste() {
+        guard full else {
+            notice = "کلیپ‌بورد سیستم نیاز به دسترسی کامل دارد."
+            return
+        }
+        guard let value = UIPasteboard.general.string, !value.isEmpty else {
+            notice = "متن در دسترس نیست."
+            return
+        }
+        guard value.count <= 8000, clips.filter(\.pinned).count < 30 else {
+            notice = "حداکثر ۸۰۰۰ نویسه و ۳۰ مورد سنجاق‌شده."
+            return
+        }
+        save(Shelf.adding(value, to: clips))
+    }
+}
