@@ -34,6 +34,24 @@ struct Setup: View {
                 }
             }
             Section {
+                Picker("چیدمان فارسی", selection: Binding(get: { prefs.layout }, set: { prefs.persianLayout = $0 })) {
+                    ForEach(PersianLayout.allCases, id: \.self) { Text($0.name).tag($0) }
+                }
+                VStack(spacing: 4) {
+                    ForEach(prefs.layout.rows, id: \.self) { row in
+                        HStack(spacing: 3) {
+                            ForEach(Array(row), id: \.self) { letter in
+                                Text(String(letter)).font(.callout).frame(maxWidth: .infinity, minHeight: 26)
+                                    .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+                            }
+                        }
+                    }
+                }.environment(\.layoutDirection, .leftToRight).padding(.vertical, 4)
+                Toggle("تایپ کشیدنی", isOn: Binding(get: { prefs.swipe }, set: { prefs.swipeEnabled = $0 }))
+                HelpTip(
+                    "کشیدن، فاصله و حروف دیگر",
+                    "از حرف اول تا آخر کلمه بکشید و اگر لازم شد حدس دیگری را از بالای نوار ابزار انتخاب کنید. واژه‌نامهٔ کشیدنی برای فارسی و انگلیسی است. برای حرکت نشانگر، فاصله را نگه دارید و بکشید. با نگه داشتن «ا» حرف «آ» و با نگه داشتن ردیف بالا اعداد را بنویسید. اعراب و زبان‌ها در تنظیمات روی کیبوردند."
+                )
                 Toggle("پیشنهاد واژه", isOn: $prefs.suggestions)
                 Toggle("اصلاح خودکار با فاصله", isOn: $prefs.correction)
                 Toggle("اعداد فارسی", isOn: $prefs.usePersianDigits)
@@ -71,7 +89,7 @@ struct Setup: View {
                 Text("زبان‌های فعال")
             } footer: {
                 Text(
-                    "با دکمهٔ کد زبان زیر کلیدها جابه‌جا شوید. افزودن چیدمان به‌تنهایی پشتیبانی مدل گفتار یا ترجمه را تغییر نمی‌دهد."
+                    "برای تغییر زبان چرخ‌دندهٔ روی کیبورد یا نام زبان بالای نوار ابزار را بزنید. افزودن چیدمان به‌تنهایی پشتیبانی مدل گفتار یا ترجمه را تغییر نمی‌دهد."
                 )
             }
             Section {
@@ -154,7 +172,7 @@ struct Guide: View {
             }
             Section("۳  •  گفتار فارسی") {
                 Text(
-                    "برای دیکته از کیبورد، دسترسی کامل را روشن کنید. در نوشتن، مدل آفلاین یا سرویس آنلاین را انتخاب کنید و «فعال‌سازی دیکتهٔ کیبورد» را بزنید. به برنامهٔ مقصد برگردید، میکروفون کیبورد را بزنید، تبدیل کنید و متن را درج کنید. برای خاموش کردن میکروفون، «خاموش» را بزنید."
+                    "برای دیکته از کیبورد، دسترسی کامل را روشن کنید. مدل آفلاین یا سرویس آنلاین را انتخاب کنید. در اپ مقصد میکروفون کیبورد را بزنید. اگر پیام باز کردن اپ ظاهر شد، تا ۴۵ ثانیه VazheKey را باز کنید. ضبط شروع می‌شود. به اپ مقصد برگردید، ضبط را پایان دهید و متن را درج کنید. برای خاموش کردن میکروفون، «خاموش» را بزنید."
                 )
             }
             Section("۴  •  هوش مصنوعی") {
@@ -232,7 +250,7 @@ private struct NewEngine: View {
                                 url = samples[i].1
                                 kind = i == 2 ? .anthropic : .chat
                                 key = ""
-                                model = ""
+                                model = i == 0 ? "gpt-4.1-mini" : ""
                             }
                         }
                     }
@@ -244,6 +262,12 @@ private struct NewEngine: View {
                 }
                 Section {
                     TextField("HTTPS endpoint", text: $url, axis: .vertical).keyboardType(.URL)
+                    if url == samples[0].1 {
+                        Menu("مدل‌های پیشنهادی OpenAI") {
+                            Button("GPT-4.1 mini") { model = "gpt-4.1-mini" }
+                            Button("GPT-4.1") { model = "gpt-4.1" }
+                        }
+                    }
                     TextField("Model ID", text: $model)
                     SecureField("API key", text: $key)
                 } header: {

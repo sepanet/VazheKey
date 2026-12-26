@@ -64,6 +64,18 @@ final class Board: ObservableObject {
     @Published var voice = ""
     @Published var mic: MicStatus?
     @Published var pendingMic = false
+    @Published var launch: MicLaunch?
+    @Published var editAction: EditAction?
+    @Published var cursorMode = false
+    private var clipboardSource = false
+    private var glided: (word: String, choices: [String], document: UUID)?
+    var fa: Bool { language.id == "fa" }
+    var letterRows: [String] { fa ? prefs.layout.rows : language.rows }
+    var hasShift: Bool { !fa || !prefs.layout.fullRows }
+    var canSwipe: Bool {
+        prefs.swipe && !symbols && !shifted && proxy?.isSecureTextEntry != true
+            && (fa || language.id == "en" || !prefs.personalWords.isEmpty)
+    }
     private var sentAt = Date.distantPast
     private var lastPulse = Date.distantPast
     @Published var source = ""
@@ -91,7 +103,10 @@ final class Board: ObservableObject {
 
     func reset() {
         leaveMic()
-
+        launch = nil
+        editAction = nil
+        glided = nil
+        cursorMode = false
         search?.cancel()
         pane = .keys
         source = ""
@@ -115,6 +130,10 @@ final class Board: ObservableObject {
         lastDocument = proxy?.documentIdentifier
         use(active)
         updateTraits()
+        if full, proxy?.isSecureTextEntry != true, let active = Store.mic, active.state != .ready {
+            mic = active
+            pane = .voice
+        }
     }
 
     private func updateTraits() {
@@ -140,10 +159,10 @@ final class Board: ObservableObject {
         let personal = prefs.personalWords
         lexicon = Lexicon(language: language, personal: personal)
         systemLanguage = UITextChecker.availableLanguages.first { $0 == language.id || $0.hasPrefix(language.id + "_") }
-        if language.id == "fa" {
+        if ["fa", "en"].contains(language.id) {
             loadWords = Task {
                 let result = await Task.detached(priority: .utility) {
-                    let file = Bundle.main.url(forResource: "fa", withExtension: "txt")
+                    let file = Bundle.main.url(forResource: language.id, withExtension: "txt")
                     let words = file.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
                     return Lexicon(language: language, personal: personal, dictionary: words)
                 }.value
@@ -167,7 +186,15 @@ final class Board: ObservableObject {
             reset()
             updateTraits()
         }
+        if pane == .edit && source.isEmpty { captureSelection() }
         search?.cancel()
+        if pane == .keys, prefs.suggestions, let glided, glided.document == proxy?.documentIdentifier,
+            proxy?.selectedText?.isEmpty != false, proxy?.documentContextBeforeInput?.hasSuffix(glided.word) == true
+        {
+            suggestions = glided.choices
+            return
+        }
+        glided = nil
         suggestions = []
         guard pane == .keys, prefs.suggestions, !restricted, !symbols,
             proxy?.selectedText?.isEmpty != false, let context = proxy?.documentContextBeforeInput
@@ -194,7 +221,40 @@ final class Board: ObservableObject {
         }
     }
 
+    func swipe(_ path: [CGPoint]) {
+        guard canSwipe, let proxy, proxy.selectedText?.isEmpty != false else { return }
+        let before = proxy.documentContextBeforeInput
+        let matches = lexicon.glide(path, grid: GlideGrid(rows: letterRows, hasShift: hasShift))
+        guard let best = matches.first else {
+            notice = "واژه پیدا نشد"
+            return
+        }
+        let prefix = before?.last.map { $0.isLetter || $0.isNumber } == true ? " " : ""
+        let original = prefix + best
+        let text = Writing.insertion(
+            original, before: before, rtl: language.rtl, enabled: prefs.directionMark && !restricted)
+        proxy.insertText(text)
+        glided = (best, matches, proxy.documentIdentifier)
+        undo = ("", text, proxy.documentIdentifier)
+        notice = ""
+        refresh()
+    }
+
+    func moveCursor(_ steps: Int) {
+        guard let proxy, steps != 0 else { return }
+        undo = nil
+        glided = nil
+        let direction = steps < 0 ? -1 : 1
+        let text = direction < 0 ? proxy.documentContextBeforeInput : proxy.documentContextAfterInput
+        let length = abs(steps)
+        let units = text.map { direction < 0 ? $0.suffix(length).utf16.count : $0.prefix(length).utf16.count }
+        proxy.adjustTextPosition(byCharacterOffset: direction * (units ?? length))
+        refresh()
+    }
+
     func type(_ key: String) {
+        notice = ""
+        glided = nil
         guard let proxy else { return }
         undo = nil
         if key == " ", prefs.correction, !restricted, proxy.selectedText?.isEmpty != false,
@@ -221,6 +281,16 @@ final class Board: ObservableObject {
         guard let proxy, proxy.selectedText?.isEmpty != false, let before = proxy.documentContextBeforeInput else {
             return
         }
+        if let glided, glided.document == proxy.documentIdentifier, glided.choices.contains(item),
+            before.hasSuffix(glided.word)
+        {
+            for _ in glided.word { proxy.deleteBackward() }
+            proxy.insertText(item)
+            self.glided = (item, glided.choices, glided.document)
+            undo = (glided.word, item, glided.document)
+            refresh()
+            return
+        }
         let old = Writing.token(before)
         guard !old.isEmpty, suggestions.contains(item), old == suggestedFor else { return }
         for _ in old { proxy.deleteBackward() }
@@ -244,7 +314,12 @@ final class Board: ObservableObject {
     }
 
     func open(_ item: Pane) {
-        if pane == .voice { leaveMic() }
+        if pane == .voice {
+            cancelLaunch()
+            leaveMic()
+        }
+        editAction = nil
+        clipboardSource = false
         notice = ""
         source = ""
         undo = nil
@@ -255,24 +330,44 @@ final class Board: ObservableObject {
         pane = pane == item ? .keys : item
         switch pane {
         case .edit:
-            guard let proxy, proxy.isSecureTextEntry != true else { return }
-            source = proxy.selectedText ?? ""
-            selectedDocument = proxy.documentIdentifier
-            beforeSelection = proxy.documentContextBeforeInput
-            afterSelection = proxy.documentContextAfterInput
+            captureSelection()
         case .voice:
             voice = Store.voice
             mic = Store.mic
             if mic?.state == .ready, full { send(.record) }
+            if mic == nil, full, proxy?.isSecureTextEntry != true {
+                let item = MicLaunch(server: Store.settings.speechServer)
+                if Store.write(item, "mic-launch") { launch = item } else { notice = "درخواست ضبط ذخیره نشد." }
+            }
         case .clips: clips = Store.clips
         default: break
         }
         refresh()
     }
 
+    func captureSelection(clipboard: Bool = false) {
+        guard let proxy, proxy.isSecureTextEntry != true else { return }
+        let selection = proxy.selectedText ?? ""
+        if clipboard {
+            guard full, let value = UIPasteboard.general.string, !value.isEmpty, value.count <= 8000 else {
+                notice = "کپی و سپس دسترسی کامل کیبورد را بررسی کنید."
+                return
+            }
+            source = value
+        } else {
+            source = selection
+        }
+        clipboardSource = clipboard
+        selectedDocument = proxy.documentIdentifier
+        beforeSelection = proxy.documentContextBeforeInput
+        afterSelection = proxy.documentContextAfterInput
+        notice = ""
+    }
+
     func replace(_ result: String) -> Bool {
         guard let proxy, proxy.documentIdentifier == selectedDocument, !source.isEmpty,
-            proxy.selectedText == source, proxy.documentContextBeforeInput == beforeSelection,
+            proxy.selectedText == source || (clipboardSource && proxy.selectedText?.isEmpty != false),
+            proxy.documentContextBeforeInput == beforeSelection,
             proxy.documentContextAfterInput == afterSelection
         else { return false }
         proxy.insertText(result)
@@ -318,6 +413,11 @@ extension Board {
         sentAt = now
     }
 
+    func cancelLaunch() {
+        if let launch, Store.launch?.id == launch.id { Store.remove("mic-launch") }
+        launch = nil
+    }
+
     private func leaveMic() {
         if mic?.state == .recording { send(.pause) }
         mic = nil
@@ -329,6 +429,7 @@ extension Board {
         while pane == .voice, !Task.isCancelled {
             let now = Date()
             let next = Store.mic
+            if let launch, next != nil || !launch.valid(for: launch.server, at: now) { self.launch = nil }
             if mic?.revision != next?.revision || mic?.session != next?.session {
                 pendingMic = false
                 notice = ""

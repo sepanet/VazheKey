@@ -23,8 +23,14 @@ struct Keys: View {
 
     var body: some View {
         VStack(spacing: 3) {
+            if board.pane == .keys && board.prefs.suggestions && !board.symbols { suggestions }
             HStack(spacing: 4) {
-                tool(.options, "slider.horizontal.3", "تنظیمات")
+                if board.pane == .keys && board.fa && board.prefs.layout.fullRows {
+                    Button(board.language.id.uppercased()) { board.nextLanguage() }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityLabel("زبان بعدی")
+                } else {
+                    tool(.options, "slider.horizontal.3", "تنظیمات")
+                }
                 tool(.clips, "doc.on.clipboard", "کلیپ‌بورد")
                 Button {
                     board.open(.edit)
@@ -36,6 +42,12 @@ struct Keys: View {
                         .background(Color.lagoon, in: Capsule()).foregroundStyle(.white)
                 }.accessibilityLabel("ویرایش متن انتخابی")
                 tool(.voice, "mic.fill", "دیکته و درج متن گفتار")
+                    .overlay(alignment: .topTrailing) {
+                        if board.prefs.speechServer?.live == true {
+                            Text("زنده").font(.system(size: 9, weight: .bold)).foregroundStyle(.red)
+                                .allowsHitTesting(false)
+                        }
+                    }
                 tool(.emoji, "face.smiling", "ایموجی")
                 Button {
                     if board.pane == .keys { board.owner?.dismissKeyboard() } else { board.open(.keys) }
@@ -75,16 +87,7 @@ struct Keys: View {
     @ViewBuilder private var content: some View {
         switch board.pane {
         case .keys: typing
-        case .edit:
-            if board.source.isEmpty {
-                message(
-                    "ابتدا در ویرایشگر متن را انتخاب کنید و دوباره AI را بزنید. بعضی برنامه‌ها متن انتخاب‌شده را در اختیار کیبورد نمی‌گذارند."
-                )
-            } else {
-                EditPanel(
-                    source: board.source, prefs: board.prefs, canConnect: board.full,
-                    persian: board.language.id == "fa", apply: board.replace, close: { board.open(.keys) })
-            }
+        case .edit: Actions(board: board)
         case .clips:
             ShelfView(
                 items: board.clips, notice: board.notice, paste: board.paste,
@@ -117,6 +120,16 @@ struct Keys: View {
                             }
                         }.foregroundStyle(accent)
                     }
+                    if board.fa {
+                        Button("آ، همزه و اعراب") {
+                            board.open(.keys)
+                            board.symbols = false
+                            board.shifted = true
+                        }
+                    }
+                    Toggle(
+                        "تایپ کشیدنی", isOn: Binding(get: { board.prefs.swipe }, set: { board.prefs.swipeEnabled = $0 })
+                    )
                     Toggle("پیشنهاد واژه", isOn: $board.prefs.suggestions)
                     Toggle("اصلاح با فاصله", isOn: $board.prefs.correction)
                     Toggle("علامت راست‌به‌چپ", isOn: $board.prefs.directionMark)
@@ -127,44 +140,62 @@ struct Keys: View {
         }
     }
 
-    private var typing: some View {
-        VStack(spacing: 5) {
-            if board.prefs.suggestions && !board.symbols {
-                HStack {
-                    if board.suggestions.isEmpty { Text(board.language.name).foregroundStyle(.secondary) }
-                    ForEach(board.suggestions, id: \.self) { item in
-                        Button {
-                            board.accept(item)
-                        } label: {
-                            Text(item).lineLimit(1).minimumScaleFactor(0.7)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
-                        }
+    private var suggestions: some View {
+        HStack(spacing: 6) {
+            if board.cursorMode {
+                Label("برای جابه‌جایی نشانگر انگشت را بکشید", systemImage: "arrow.left.and.right")
+            } else if board.suggestions.isEmpty {
+                Button(board.notice.isEmpty ? board.language.name : board.notice) { board.nextLanguage() }
+                    .foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                    .accessibilityLabel("زبان بعدی")
+            } else {
+                ForEach(board.suggestions, id: \.self) { item in
+                    Button {
+                        board.accept(item)
+                    } label: {
+                        Text(item).lineLimit(1).minimumScaleFactor(0.7)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
                     }
-                }.frame(height: 27).font(.subheadline)
+                }
             }
-            ForEach(0..<3, id: \.self) { index in
-                HStack(spacing: 3) {
-                    if index == 2 {
-                        key(board.shifted ? "shift.fill" : "shift", icon: true, special: true) {
-                            board.shifted.toggle()
-                        }.accessibilityLabel("تغییر نویسه‌ها")
-                    }
-                    let chars = rows[index]
-                    ForEach(chars.indices, id: \.self) { position in
-                        let symbol = chars[position]
-                        let value =
-                            board.shifted && !board.symbols && !rtl
-                            ? symbol.uppercased(with: board.language.locale) : symbol
-                        key(value) { board.type(value.replacingOccurrences(of: "◌", with: "")) }
-                    }
-                    if index == 2 {
-                        RepeatDelete(action: board.erase)
-                            .background(control, in: RoundedRectangle(cornerRadius: 7))
-                    }
-                }.padding(.horizontal, index == 1 && !rtl ? 12 : 0)
-            }
-            bottom
         }
+        .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
+        .font(.subheadline).frame(height: 25)
+    }
+
+    private var typing: some View {
+        GeometryReader { proxy in
+            let keyHeight = max(18, (proxy.size.height - 15) / 4)
+            VStack(spacing: 5) {
+                if board.symbols || board.shifted {
+                    ForEach(0..<3, id: \.self) { index in
+                        HStack(spacing: 3) {
+                            if index == 2 { shiftKey }
+                            let keys = rows[index]
+                            ForEach(keys.indices, id: \.self) { i in
+                                let value =
+                                    board.shifted && !board.symbols && !rtl
+                                    ? keys[i].uppercased(with: board.language.locale) : keys[i]
+                                key(value) { board.type(value.replacingOccurrences(of: "◌", with: "")) }
+                            }
+                            if index == 2 { deleteKey }
+                        }.frame(height: keyHeight)
+                    }
+                } else {
+                    Letters(board: board, regular: regular, control: control, accent: accent)
+                        .frame(height: keyHeight * 3 + 10)
+                }
+                bottom.frame(height: keyHeight)
+            }
+        }
+    }
+
+    private var shiftKey: some View {
+        key(board.shifted ? "shift.fill" : "shift", icon: true, special: true) { board.shifted.toggle() }
+            .accessibilityLabel("تغییر نویسه‌ها")
+    }
+    private var deleteKey: some View {
+        RepeatDelete(action: board.erase).background(control, in: RoundedRectangle(cornerRadius: 7))
     }
 
     private var bottom: some View {
@@ -175,17 +206,20 @@ struct Keys: View {
                 board.refresh()
             }
             if board.globe { globe }
-            key(board.language.id.uppercased(), special: true) { board.nextLanguage() }
-                .accessibilityLabel("زبان بعدی")
-            key(rtl ? "،" : ",") { board.type(rtl ? "،" : ",") }
-            key(board.language.name) { board.type(" ") }
-                .frame(minWidth: 75).accessibilityLabel("فاصله")
-            if rtl {
-                key("نیم", special: true) { board.type("\u{200c}") }.accessibilityLabel("نیم‌فاصله")
+            if board.fa && board.prefs.layout.fullRows {
+                key("gearshape.fill", icon: true, special: true) { board.open(.options) }.accessibilityLabel(
+                    "تنظیمات و زبان‌ها")
+                key("face.smiling", icon: true, special: true) { board.open(.emoji) }.accessibilityLabel("ایموجی")
+            } else {
+                key(board.language.id.uppercased(), special: true) { board.nextLanguage() }.accessibilityLabel(
+                    "زبان بعدی")
+                key(rtl ? "،" : ",") { board.type(rtl ? "،" : ",") }
             }
-            key(".") { board.type(".") }
-            key("return", icon: true, special: true, actionKey: true) { board.type("\n") }
-                .accessibilityLabel("بازگشت")
+            CursorSpace(board: board, regular: regular)
+                .frame(minWidth: board.fa && board.prefs.layout.fullRows ? 108 : 76)
+            if rtl { key("نیم", special: true) { board.type("\u{200c}") }.accessibilityLabel("نیم‌فاصله") }
+            if !board.fa || !board.prefs.layout.fullRows { key(".") { board.type(".") } }
+            key("return", icon: true, special: true, actionKey: true) { board.type("\n") }.accessibilityLabel("بازگشت")
         }
     }
 
@@ -209,7 +243,7 @@ struct Keys: View {
                 : [digits, "-/:;()$&@\"", rtl ? "،.؟!'٪" : ".,?!'_%"]
         } else if board.shifted && ["fa", "ar"].contains(board.language.id) {
             return [
-                Array("أإؤئءةۀيكى").map { String($0) },
+                Array("آأإؤئءةۀيكى").map { String($0) },
                 "ًٌٍَُِّْ".unicodeScalars.map { "◌" + String($0) },
                 Array("؟!؛«»ـ").map { String($0) },
             ]
@@ -239,12 +273,6 @@ struct Keys: View {
         }.buttonStyle(KeyPress())
     }
 
-    private func message(_ text: String) -> some View {
-        ScrollView {
-            Text(text).font(.callout).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
-        }.environment(\.layoutDirection, .rightToLeft)
-    }
 }
 
 private struct KeyPress: ButtonStyle {
@@ -253,7 +281,7 @@ private struct KeyPress: ButtonStyle {
     }
 }
 
-private struct RepeatDelete: View {
+struct RepeatDelete: View {
     let action: () -> Void
     @GestureState private var pressing = false
     @State private var repeating: Task<Void, Never>?

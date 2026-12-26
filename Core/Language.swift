@@ -35,6 +35,12 @@ struct Language: Codable, Identifiable, Hashable {
 }
 
 struct Preferences: Codable, Equatable {
+    var persianLayout: PersianLayout?
+    var swipeEnabled: Bool?
+    var standbyMinutes: Int?
+    var layout: PersianLayout { persianLayout ?? .mobile }
+    var swipe: Bool { swipeEnabled ?? true }
+    var idleSeconds: Int { min(15, max(1, standbyMinutes ?? 3)) * 60 }
     var appearance: Appearance?
     var speechServers: [SpeechServer]?
     var activeSpeechID: String?

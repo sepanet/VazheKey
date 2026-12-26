@@ -9,7 +9,8 @@ struct DictationPanel: View {
                 HStack {
                     Image(systemName: mic.state == .recording ? "record.circle.fill" : "mic.fill")
                         .foregroundStyle(mic.state == .recording ? Color.red : Color.lagoon)
-                    Text(mic.host ?? "روی گوشی").lineLimit(1).minimumScaleFactor(0.65)
+                    Text(mic.liveSpeech ? "زنده • OpenAI" : mic.host ?? "روی گوشی").lineLimit(1).minimumScaleFactor(
+                        0.65)
                     Text(mic.language.uppercased()).font(.caption.bold())
                     Spacer()
                     Button("خاموش") { board.send(.close) }.foregroundStyle(.red)
@@ -22,7 +23,16 @@ struct DictationPanel: View {
                     }
                 } else {
                     if mic.state == .processing { ProgressView() }
-                    Text(mic.message).font(.subheadline).lineLimit(2).minimumScaleFactor(0.75)
+                    if !mic.text.isEmpty {
+                        ScrollView {
+                            Text(mic.text).frame(maxWidth: .infinity, alignment: .leading)
+                                .environment(
+                                    \.layoutDirection,
+                                    Writing.rtl(mic.text, fallback: true) ? .rightToLeft : .leftToRight)
+                        }.defaultScrollAnchor(.bottom)
+                    } else {
+                        Text(mic.message).font(.subheadline).lineLimit(2).minimumScaleFactor(0.75)
+                    }
                     if mic.state == .recording || mic.state == .paused {
                         Text(String(format: "%02d:%02d", mic.seconds / 60, mic.seconds % 60))
                             .font(.title3.monospacedDigit().bold()).environment(\.layoutDirection, .leftToRight)
@@ -41,9 +51,13 @@ struct DictationPanel: View {
                     Spacer()
                     switch mic.state {
                     case .recording, .paused:
-                        action(mic.host == nil ? "توقف و تبدیل" : "توقف و ارسال") { board.send(.finish) }
+                        action(mic.liveSpeech ? "پایان" : mic.host == nil ? "توقف و تبدیل" : "توقف و ارسال") {
+                            board.send(.finish)
+                        }
                     case .failed:
-                        action(mic.host == nil ? "تلاش دوباره" : "ارسال دوباره") { board.send(.retry) }
+                        action(
+                            mic.liveSpeech ? "ارسال فایل به OpenAI" : mic.host == nil ? "تلاش دوباره" : "ارسال دوباره"
+                        ) { board.send(.retry) }
                     case .processing: EmptyView()
                     case .result: action("درج متن") { board.insertTranscript(mic) }
                     case .ready: action("شروع ضبط") { board.send(.record) }
@@ -52,19 +66,28 @@ struct DictationPanel: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 9) {
+                        if let launch = board.launch {
+                            Label("VazheKey را باز کنید", systemImage: "mic.fill").font(.headline)
+                            Text(
+                                launch.server?.live == true
+                                    ? "با باز شدن برنامه، ضبط و ارسال زنده به OpenAI خودکار شروع می‌شود. سپس برگردید."
+                                    : "ضبط خودکار شروع می‌شود. برای دیدن کنترل‌ها به اینجا برگردید.")
+                            Button("لغو درخواست ضبط", role: .destructive) { board.cancelLaunch() }
+                        } else {
+                            Text(
+                                board.full
+                                    ? "برای ضبط تازه، میکروفون را دوباره بزنید."
+                                    : "برای ضبط از کیبورد، در تنظیمات آیفون Allow Full Access را روشن کنید.")
+                        }
+                        if !board.notice.isEmpty { Text(board.notice).foregroundStyle(.red) }
                         if !board.voice.isEmpty {
                             Button("درج متن ارسالی از اپ") {
+                                board.cancelLaunch()
                                 board.type(board.voice)
                                 board.open(.keys)
                             }.buttonStyle(.borderedProminent)
-                            Text(board.voice).lineLimit(3)
+                            Text(board.voice).lineLimit(2)
                         }
-                        Label("دیکته با کیبورد", systemImage: "mic.fill").bold()
-                        Text(
-                            board.full
-                                ? "در VazheKey گزینهٔ «فعال‌سازی دیکتهٔ کیبورد» را بزنید. به اینجا برگردید و روی میکروفون بزنید. پس از سه دقیقه بی‌کاری، میکروفون خاموش می‌شود."
-                                : "برای کنترل ضبط از کیبورد، در تنظیمات کیبورد آیفون Allow Full Access را روشن کنید. بدون آن، در VazheKey ضبط کنید و «ارسال به کیبورد» را بزنید."
-                        )
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
             }

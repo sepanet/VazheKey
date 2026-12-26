@@ -23,9 +23,15 @@ struct Lexicon {
             "tr": "merhaba teşekkür ederim günaydın nasılsın",
             "ru": "привет спасибо доброе утро здравствуйте сегодня",
         ]
+        let conversational =
+            language.id == "fa"
+            ? "من ما تو شما او بابا مامان خواهر برادر عشق خوبی سلامتی متشکرم خوبم خداحافظ مرسی ممنون دوستت دارم صبح بخیر خانه خونه میام می‌آیم پیام ممنونم میشه می‌شه اینجا اونجا می‌خواستم هستی حالت چطوره چطوری امشب اینو دارم می‌خوام الان گوشی عکس گفتار برنامه دیکته سلامتون خداقوت کجا فردا"
+            : ""
         let source =
             custom
-            + ((seeds[language.id] ?? "") + "\n" + dictionary).split(whereSeparator: \.isWhitespace).map(String.init)
+            + ((seeds[language.id] ?? "") + "\n" + conversational + "\n" + dictionary).split(
+                whereSeparator: \.isWhitespace
+            ).map(String.init)
         let unique = source.filter { !$0.isEmpty && seen.insert($0).inserted }
         var buckets: [Character: [String]] = [:]
         for word in unique {
@@ -34,6 +40,14 @@ struct Lexicon {
         }
         entries = buckets
         known = seen
+    }
+
+    func glide(_ path: [CGPoint], grid: GlideGrid) -> [String] {
+        guard let first = path.first else { return [] }
+        let starts = grid.positions.filter { Glide.distance($0.value, first) < 1.05 }
+            .sorted { Glide.distance($0.value, first) < Glide.distance($1.value, first) }
+        let words = starts.flatMap { entries[$0.key] ?? [] }
+        return Glide.match(path, grid: grid, candidates: words)
     }
 
     func correction(_ token: String) -> String? {

@@ -67,6 +67,22 @@ struct EditPanel: View {
     @State private var error = ""
     @State private var work: Task<Void, Never>?
 
+    init(
+        source: String, prefs: Preferences, canConnect: Bool, persian: Bool, initial: EditAction? = nil,
+        apply: @escaping (String) -> Bool, close: @escaping () -> Void
+    ) {
+        self.source = source
+        self.prefs = prefs
+        self.canConnect = canConnect
+        self.persian = persian
+        self.apply = apply
+        self.close = close
+        _action = State(initialValue: initial ?? .fix)
+        if let initial, initial != .tidy, prefs.engine.kind == .rules {
+            _selected = State(initialValue: prefs.engines.first ?? Engine.apple)
+        }
+    }
+
     private var engine: Engine { selected ?? prefs.engine }
     private var operation: EditAction { engine.kind == .rules ? .tidy : action }
     private var network: Bool { engine.remote && operation != .tidy }

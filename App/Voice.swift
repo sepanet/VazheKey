@@ -13,6 +13,14 @@ final class Voice: ObservableObject {
     @Published var message = ""
     @Published var result = ""
     @Published var seconds = 0
+    @Published private(set) var partial = ""
+    private var liveJob: Task<String, Error>?
+    private var liveTimeout: Task<Void, Never>?
+    private var launched = false
+    private var idleSeconds: TimeInterval = 180
+    private var firstPresence = false
+    private var lastPreview = Date.distantPast
+    private var requestedID: UUID?
     @Published private var installed = Set<String>()
     private let capture = AudioCapture()
     @Published private(set) var mic: MicStatus?
@@ -89,7 +97,25 @@ final class Voice: ObservableObject {
         } catch { message = "حذف مدل انجام نشد." }
     }
 
-    func start(keyboard: Bool, server: SpeechServer?) async {
+    // Called only while the host app is foregrounded. A normal app launch never records.
+    func takeRequest(_ prefs: Preferences) -> Bool {
+        guard UIApplication.shared.applicationState == .active, let item = Store.launch else { return false }
+        Store.remove("mic-launch")
+        guard requestedID != item.id, item.valid(for: prefs.speechServer, at: Date()) else { return false }
+        requestedID = item.id
+        guard phase == .idle else {
+            if mic == nil { message = "ابتدا کار فعلی را تمام کنید و دوباره میکروفون کیبورد را بزنید." }
+            return false
+        }
+        guard prefs.speechServer != nil || ready else {
+            message = "برای اولین ضبط، یک سرویس گفتار انتخاب کنید یا مدل آفلاین بگیرید."
+            return true
+        }
+        Task { await start(keyboard: true, server: prefs.speechServer, request: item) }
+        return true
+    }
+
+    func start(keyboard: Bool, server: SpeechServer?, request: MicLaunch? = nil) async {
         guard phase == .idle, server != nil || ready else { return }
         guard !keyboard || Store.folder != nil else {
             message = "App Group در دسترس نیست."
@@ -102,11 +128,18 @@ final class Voice: ObservableObject {
             message = "مجوز میکروفون را در تنظیمات آیفون فعال کنید."
             return
         }
-        guard UIApplication.shared.applicationState == .active else {
+        // The permission sheet may briefly leave iOS in the inactive state.
+        for _ in 0..<20 where UIApplication.shared.applicationState == .inactive {
+            try? await Task.sleep(nanoseconds: 80_000_000)
+        }
+        guard phase == .requesting, UIApplication.shared.applicationState == .active,
+            request?.valid(for: Store.settings.speechServer, at: Date()) != false
+        else {
             phase = .idle
             message = "برای فعال‌کردن میکروفون، اپ را باز نگه دارید."
             return
         }
+        idleSeconds = TimeInterval(Store.settings.idleSeconds)
         service = server
         recordedLanguage = language
         do {
@@ -115,7 +148,12 @@ final class Voice: ObservableObject {
                 Store.remove("mic-command")
                 Store.remove("mic-presence")
                 mic = MicStatus(host: server?.destination?.host, language: language)
-                standby()
+                mic?.liveSpeech = server?.live == true
+                if request != nil {
+                    try beginRecording(fromLaunch: true)
+                } else {
+                    standby()
+                }
                 guard mic != nil else { return }
             } else {
                 try beginRecording()
@@ -129,13 +167,39 @@ final class Voice: ObservableObject {
         } catch { shutDown("میکروفون در دسترس نیست. پس از پایان تماس یا ضبط دیگر دوباره تلاش کنید.") }
     }
 
-    private func beginRecording() throws {
+    private func beginRecording(fromLaunch: Bool = false) throws {
         recordingID = UUID()
-        try capture.begin(file)
+        launched = fromLaunch
+        firstPresence = false
+        partial = ""
+        let job = recordingID
+        let feed = try capture.begin(file, live: service?.live == true)
+        if let feed, let service {
+            let code = recordedLanguage
+            liveJob = Task { [weak self] in
+                do {
+                    return try await LiveTranscriber.run(feed: feed, server: service, language: code) {
+                        [weak self] text in
+                        guard let self, self.recordingID == job else { return }
+                        self.partial = text
+                        if Date().timeIntervalSince(self.lastPreview) >= 0.18 {
+                            self.lastPreview = Date()
+                            self.publish()
+                        }
+                    }
+                } catch {
+                    if let self, self.recordingID == job, self.phase == .recording || self.phase == .paused {
+                        self.message = "اتصال زنده قطع شد. صدا روی گوشی ضبط می‌شود."
+                        self.publish()
+                    }
+                    throw error
+                }
+            }
+        }
         recordingStarted = Date()
         seconds = 0
         phase = .recording
-        message = "در حال ضبط • حداکثر پنج دقیقه"
+        message = service?.live == true ? "ضبط و ارسال زنده به OpenAI" : "در حال ضبط • حداکثر پنج دقیقه"
         publish(.recording)
     }
 
@@ -146,6 +210,7 @@ final class Voice: ObservableObject {
             status.revision += 1
             status.text = text
         }
+        if status.liveSpeech && [.recording, .paused, .processing].contains(status.state) { status.text = partial }
         lastPublished = Date()
         status.updated = lastPublished
         status.seconds = seconds
@@ -171,15 +236,19 @@ final class Voice: ObservableObject {
             shutDown("مهلت دیکته به پایان رسید.")
             return
         }
-        if phase == .recording, now.timeIntervalSince(recordingStarted) >= 5 {
+        if phase == .recording {
             let presence: MicHeartbeat? = Store.read("mic-presence", fallback: nil)
-            if presence?.isCurrent(for: status.session, at: now) != true {
+            let visible = presence?.isCurrent(for: status.session, at: now) == true
+            if visible { firstPresence = true }
+            let inHost = launched && UIApplication.shared.applicationState == .active
+            let grace: TimeInterval = launched && !firstPresence ? 25 : 5
+            if !visible, !inHost, now.timeIntervalSince(recordingStarted) >= grace {
                 togglePause()
                 message = "کیبورد بسته شد. ضبط در مکث است."
             }
         }
         if let command: MicCommand = Store.read("mic-command", fallback: nil),
-            status.accepts(command, at: now)
+            let current = mic, current.accepts(command, at: now)
         {
             switch command.action {
             case .record:
@@ -196,15 +265,21 @@ final class Voice: ObservableObject {
     func togglePause() {
         guard phase == .recording || (phase == .paused && seconds < 300) else { return }
         let pausing = phase == .recording
+        if !pausing { recordingStarted = Date() }
         capture.pause(pausing)
         phase = pausing ? .paused : .recording
-        idleDeadline = Date().addingTimeInterval(180)
+        idleDeadline = Date().addingTimeInterval(idleSeconds)
         message = pausing ? "ضبط در مکث است." : "در حال ضبط"
         publish(pausing ? .paused : .recording)
     }
 
     private func clearAudio() {
         recordingID = UUID()
+        liveJob?.cancel()
+        liveJob = nil
+        liveTimeout?.cancel()
+        liveTimeout = nil
+        partial = ""
         processing?.cancel()
         processing = nil
         capture.end()
@@ -215,7 +290,7 @@ final class Voice: ObservableObject {
     func standby() {
         guard mic != nil else { return }
         clearAudio()
-        idleDeadline = Date().addingTimeInterval(180)
+        idleDeadline = Date().addingTimeInterval(idleSeconds)
         phase = .armed
         message = "در برنامهٔ مقصد میکروفون کیبورد را بزنید."
         publish(.ready)
@@ -237,6 +312,10 @@ final class Voice: ObservableObject {
 
     func didEnterBackground() {
         guard mic == nil, phase == .recording || phase == .paused else { return }
+        if service?.live == true {
+            finish()
+            return
+        }
         capture.deactivate()
         clock?.cancel()
         phase = .retry
@@ -245,7 +324,15 @@ final class Voice: ObservableObject {
 
     func finish() {
         guard [.recording, .paused, .retry].contains(phase) else { return }
+        let retry = phase == .retry
+        let stream = retry ? nil : liveJob
         capture.end()
+        if let stream {
+            liveTimeout = Task {
+                try? await Task.sleep(nanoseconds: 35_000_000_000)
+                if !Task.isCancelled { stream.cancel() }
+            }
+        }
         if mic == nil {
             clock?.cancel()
             capture.deactivate()
@@ -257,7 +344,12 @@ final class Voice: ObservableObject {
         processing = Task {
             do {
                 let value: String
-                if let service {
+                if let stream {
+                    value = try await stream.value
+                    liveTimeout?.cancel()
+                } else if var service {
+                    // A live failure may be re-sent as a file only via the explicit retry button.
+                    if service.live && retry { service.model = SpeechServer.fileModel }
                     value = try await SpeechUpload.send(file: file, server: service, language: recordedLanguage)
                 } else {
                     guard let folder = localFolder() else { throw EditError.unavailable }
@@ -277,7 +369,7 @@ final class Voice: ObservableObject {
                 try? FileManager.default.removeItem(at: file)
                 if mic != nil {
                     phase = .preview
-                    idleDeadline = Date().addingTimeInterval(180)
+                    idleDeadline = Date().addingTimeInterval(idleSeconds)
                     message = "متن در کیبورد آمادهٔ درج است."
                     publish(.result, text: normalized)
                 } else {
@@ -287,12 +379,15 @@ final class Voice: ObservableObject {
             } catch {
                 guard job == recordingID, !Task.isCancelled else { return }
                 phase = .retry
-                idleDeadline = Date().addingTimeInterval(180)
+                idleDeadline = Date().addingTimeInterval(idleSeconds)
                 message =
                     (error as? SpeechFailure)?.errorDescription
                     ?? (service == nil
                         ? "تبدیل انجام نشد. مدل و زبان ضبط را بررسی کنید."
                         : "تبدیل انجام نشد. اتصال و سرویس را بررسی کنید.")
+                if service?.live == true && !retry {
+                    message = "تبدیل زنده کامل نشد. در صورت تمایل فایل را به gpt-transcribe بفرستید."
+                }
                 publish(.failed)
             }
         }

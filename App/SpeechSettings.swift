@@ -28,6 +28,7 @@ struct SpeechSettings: View {
         Form {
             Section {
                 SpeechPicker(prefs: $prefs)
+                ActiveSpeechModel(prefs: $prefs, showContext: true)
                 ForEach(prefs.speechServers ?? []) { server in
                     HStack {
                         VStack(alignment: .leading) {
@@ -56,6 +57,19 @@ struct SpeechSettings: View {
                 )
             }.disabled(voice.phase != .idle)
             if voice.phase != .idle { Text("برای تغییر سرویس، ابتدا ضبط یا دیکتهٔ کیبورد را پایان دهید.") }
+            Section {
+                Picker(
+                    "آماده‌باش پس از ضبط",
+                    selection: Binding(
+                        get: { prefs.idleSeconds / 60 }, set: { prefs.standbyMinutes = $0 })
+                ) {
+                    ForEach([1, 3, 5, 10, 15], id: \.self) { Text("\($0) دقیقه").tag($0) }
+                }
+            } footer: {
+                Text(
+                    "در آماده‌باش نشان نارنجی آیفون روشن می‌ماند. تا وقتی ضبط را شروع نکنید صدا ذخیره یا فرستاده نمی‌شود. برای خاموش کردن زودتر، «خاموش» را در کیبورد بزنید."
+                )
+            }.disabled(voice.phase != .idle)
             Section("راهنمای سرویس آنلاین") {
                 Text(
                     "۱. از حساب API سرویس مورد نظرتان یک کلید بگیرید. هزینهٔ API ممکن است جدا از اشتراک برنامهٔ چت باشد.")
@@ -65,7 +79,7 @@ struct SpeechSettings: View {
                     "۲. سرویس را انتخاب و کلید را ذخیره کنید. برای مقایسهٔ دقت، یک جملهٔ ثابت را با هر دو سرویس امتحان کنید."
                 )
                 Text(
-                    "۳. با تأیید ارسال، فایل صوتی همان ضبط، زبان و نام مدل به مقصد نمایش‌داده‌شده فرستاده می‌شود. در صورت خطا، سرویس دیگری خودکار فعال نمی‌شود."
+                    "۳. در حالت معمول، فایل پس از تأیید شما ارسال می‌شود. در مدل زنده، ارسال از ابتدای ضبط شروع می‌شود. انتخاب مدل به نوع حساب و دسترسی API وابسته است."
                 )
             }
         }
@@ -86,9 +100,9 @@ private struct NewSpeechServer: View {
 
     private let templates = [
         SpeechServer(
-            name: "OpenAI", endpoint: "https://api.openai.com/v1/audio/transcriptions", model: "gpt-4o-transcribe"),
+            name: "OpenAI", endpoint: SpeechServer.openAIURL, model: SpeechServer.fileModel),
         SpeechServer(
-            name: "Groq", endpoint: "https://api.groq.com/openai/v1/audio/transcriptions", model: "whisper-large-v3"),
+            name: "Groq", endpoint: SpeechServer.groqURL, model: "whisper-large-v3"),
         SpeechServer(name: "اختصاصی", endpoint: "", model: ""),
     ]
 
@@ -107,12 +121,15 @@ private struct NewSpeechServer: View {
                     }
                 Section {
                     TextField("نام نمایشی", text: $name)
+                    if preset != 2 { ModelPicker(server: templates[preset], model: $model) }
                     VStack {
                         TextField("HTTPS endpoint", text: $url, axis: .vertical)
                             .keyboardType(.URL).disabled(preset != 2)
                         Divider()
-                        TextField("Model ID", text: $model)
-                        Divider()
+                        if preset == 2 {
+                            TextField("Model ID", text: $model)
+                            Divider()
+                        }
                         SecureField("API key", text: $key)
                     }.environment(\.layoutDirection, .leftToRight)
                 } footer: {
@@ -154,9 +171,13 @@ private struct NewSpeechServer: View {
 struct VoiceCard: View {
     @ObservedObject var voice: Voice
     @Binding var prefs: Preferences
-    @State private var confirmMic = false
     @State private var deleteModels = false
     private var online: Bool { prefs.speechServer != nil }
+    private var live: Bool { prefs.speechServer?.live == true }
+    private var stopLabel: String {
+        if live { return voice.phase == .retry ? "ارسال فایل به OpenAI" : "پایان" }
+        return online ? "ارسال و تبدیل" : "تبدیل"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -183,6 +204,7 @@ struct VoiceCard: View {
                         Label("سرویس آنلاین", systemImage: "plus.circle")
                     }
                 }.font(.subheadline)
+                ActiveSpeechModel(prefs: $prefs)
                 if !online {
                     Picker("مدل", selection: $voice.model) {
                         Text("Small · دقیق‌تر").tag("small")
@@ -202,13 +224,13 @@ struct VoiceCard: View {
                     Button {
                         Task { await voice.start(keyboard: false, server: prefs.speechServer) }
                     } label: {
-                        Label("ضبط در برنامه", systemImage: "mic.fill").frame(maxWidth: .infinity)
+                        Label(live ? "شروع ضبط و ارسال زنده" : "ضبط در برنامه", systemImage: "mic.fill").frame(
+                            maxWidth: .infinity)
                     }.buttonStyle(.borderedProminent)
-                    Button {
-                        confirmMic = true
-                    } label: {
-                        Label("فعال‌سازی دیکتهٔ کیبورد", systemImage: "keyboard").frame(maxWidth: .infinity)
-                    }.buttonStyle(.bordered)
+                    Text(
+                        "برای دیکته در اپ دیگر، همان‌جا میکروفون کیبورد را بزنید. اگر پیام باز کردن VazheKey آمد، فقط برنامه را باز کنید."
+                    )
+                    .font(.footnote).foregroundStyle(.secondary)
                 }
                 if !online && voice.ready {
                     Button("حذف مدل‌های گفتار", role: .destructive) { deleteModels = true }.font(.caption)
@@ -219,7 +241,18 @@ struct VoiceCard: View {
                     if [.ready, .paused, .result, .failed].contains(mic.state) {
                         Text("خاموشی خودکار تا \(mic.secondsLeft) ثانیهٔ دیگر").font(.caption)
                     }
-                    if mic.state == .recording { Text("در حال ضبط • \(voice.seconds) ثانیه") }
+                    if mic.state == .recording || mic.state == .paused || mic.state == .failed {
+                        HStack {
+                            if mic.state != .failed {
+                                Text("\(voice.seconds) ثانیه").monospacedDigit()
+                                Button(mic.state == .paused ? "ادامه" : "مکث") { voice.togglePause() }
+                                    .disabled(mic.seconds >= 300)
+                            }
+                            Spacer()
+                            Button(stopLabel) { voice.finish() }.buttonStyle(.borderedProminent)
+                        }
+                        Text("برای دیدن پنل دیکته به برنامهٔ قبلی برگردید.").font(.caption)
+                    }
                     if mic.state == .result {
                         Button("انتقال متن به ویرایشگر") {
                             voice.result = mic.text
@@ -237,7 +270,7 @@ struct VoiceCard: View {
                         Button(voice.phase == .paused ? "ادامه" : "مکث") { voice.togglePause() }
                     }
                     Spacer()
-                    Button(online ? "ارسال و تبدیل" : "تبدیل") { voice.finish() }.buttonStyle(.borderedProminent)
+                    Button(stopLabel) { voice.finish() }.buttonStyle(.borderedProminent)
                     Button(role: .destructive) {
                         voice.shutDown()
                     } label: {
@@ -253,25 +286,29 @@ struct VoiceCard: View {
                     }
                 }
             }
+            if !voice.partial.isEmpty && [.recording, .paused, .decoding].contains(voice.phase) {
+                ScrollView {
+                    Text(voice.partial).frame(maxWidth: .infinity, alignment: .leading)
+                        .environment(
+                            \.layoutDirection, Writing.rtl(voice.partial, fallback: true) ? .rightToLeft : .leftToRight)
+                }.defaultScrollAnchor(.bottom).frame(height: 100)
+                    .padding(10).background(Color.lagoon.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+            }
             if let server = prefs.speechServer {
-                Text("ارسال صدا با تأیید شما به ⁦\(server.destination?.host ?? "")⁩ • هزینه طبق حساب سرویس")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text(
+                    live
+                        ? "ارسال زنده به OpenAI از لحظهٔ شروع ضبط • هزینه طبق حساب سرویس"
+                        : "ارسال صدا با تأیید شما به ⁦\(server.destination?.host ?? "")⁩ • هزینه طبق حساب سرویس"
+                )
+                .font(.caption).foregroundStyle(.secondary)
             }
             if !voice.message.isEmpty { Text(voice.message).font(.subheadline).foregroundStyle(.secondary) }
             HelpTip(
                 "راهنمای ضبط و دیکته",
-                "در حالت آفلاین، صدا روی گوشی پردازش می‌شود. برای فارسی از Small یا سرویس آنلاین با زبان فارسی استفاده کنید. برای دیکته در اپ دیگر ابتدا میکروفون کیبورد را فعال کنید. در اپ مقصد، میکروفون را بزنید و پس از تبدیل، متن را بررسی و درج کنید."
+                "در حالت آفلاین، صدا روی گوشی پردازش می‌شود. برای فارسی از Small یا سرویس آنلاین با زبان فارسی استفاده کنید. برای دیکته با کیبورد، یک بار دسترسی کامل و مجوز میکروفون را بدهید. روی میکروفون کیبورد بزنید. اگر نشست فعال نیست، تا ۴۵ ثانیه VazheKey را باز کنید. ضبط خودکار شروع می‌شود. به اپ مقصد برگردید و پس از تبدیل، متن را بررسی و درج کنید."
             )
         }
         .padding(16).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22))
-        .alert("میکروفون برای کیبورد فعال شود؟", isPresented: $confirmMic) {
-            Button("فعال‌سازی") { Task { await voice.start(keyboard: true, server: prefs.speechServer) } }
-            Button("لغو", role: .cancel) {}
-        } message: {
-            Text(
-                "فعال‌سازی به Allow Full Access برای کیبورد نیاز دارد. میکروفون در پس‌زمینه روشن می‌ماند و پس از سه دقیقه بی‌کاری خاموش می‌شود. فقط هنگام ضبط، صدا ذخیره می‌شود. برای پایان زودتر «خاموش» را بزنید."
-            )
-        }
         .confirmationDialog("حذف همهٔ مدل‌های گفتار؟", isPresented: $deleteModels, titleVisibility: .visible) {
             Button("حذف مدل‌ها", role: .destructive) { voice.removeModels() }
         }

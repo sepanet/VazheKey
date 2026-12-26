@@ -42,6 +42,7 @@ enum Store {
         return status?.live(at: Date()) == true ? status : nil
     }
     static var settings: Preferences { read("settings", fallback: Preferences()) }
+    static var launch: MicLaunch? { read("mic-launch", fallback: nil) }
     static var clips: [Clip] { Shelf.visible(read("clips", fallback: [Clip]())) }
     static var voice: String { read("voice", fallback: "") }
 }

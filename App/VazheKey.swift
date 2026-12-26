@@ -8,17 +8,18 @@ struct VazheKeyApp: App {
     @StateObject private var voice = Voice()
     @AppStorage("introCompleted") private var introCompleted = false
     @State private var showIntro = false
+    @State private var tab = 0
     @Environment(\.scenePhase) private var lifecycle
 
     var body: some Scene {
         WindowGroup {
-            TabView {
+            TabView(selection: $tab) {
                 NavigationStack { Workspace(prefs: $prefs, voice: voice) }
-                    .tabItem { Label("نوشتن", systemImage: "square.and.pencil") }
+                    .tabItem { Label("نوشتن", systemImage: "square.and.pencil") }.tag(0)
                 NavigationStack { History() }
-                    .tabItem { Label("کلیپ‌بورد", systemImage: "doc.on.clipboard") }
+                    .tabItem { Label("کلیپ‌بورد", systemImage: "doc.on.clipboard") }.tag(1)
                 NavigationStack { Setup(prefs: $prefs) }
-                    .tabItem { Label("تنظیمات", systemImage: "gearshape") }
+                    .tabItem { Label("تنظیمات", systemImage: "gearshape") }.tag(2)
             }
             .environment(\.layoutDirection, .rightToLeft)
             .environment(\.locale, Locale(identifier: "fa_IR"))
@@ -30,6 +31,16 @@ struct VazheKeyApp: App {
                 Introduction {
                     introCompleted = true
                     showIntro = false
+                }
+            }
+            .task(id: lifecycle) {
+                guard lifecycle == .active else { return }
+                while !Task.isCancelled {
+                    if voice.takeRequest(prefs) {
+                        tab = 0
+                        if voice.ready || prefs.speechServer != nil { showIntro = false }
+                    }
+                    try? await Task.sleep(nanoseconds: 400_000_000)
                 }
             }
             .onChange(of: lifecycle) { _, next in

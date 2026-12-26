@@ -30,6 +30,7 @@ struct SpeechServer: Codable, Equatable, Identifiable {
     var name: String
     var endpoint: String
     var model: String
+    var context: String?
     var destination: URL? {
         let address = Engine(id: id, name: name, kind: .chat, endpoint: endpoint).destination
         guard let address, !model.isEmpty, model.utf8.count <= 160,
@@ -55,6 +56,10 @@ enum SpeechFailure: LocalizedError {
 }
 
 enum SpeechAPI {
+    static func validLanguage(_ language: String) -> Bool {
+        language == "auto" || language.range(of: "^[a-z]{2,3}$", options: .regularExpression) != nil
+    }
+
     // Mono signed 16-bit PCM, 16 kHz. A five-minute recording is under 10 MB.
     static func wav(_ samples: [Float]) throws -> Data {
         guard (1600...4_900_000).contains(samples.count) else { throw SpeechFailure.audio }
@@ -86,7 +91,7 @@ enum SpeechAPI {
 
     static func request(server: SpeechServer, key: String, language: String, samples: [Float]) throws -> URLRequest {
         guard let url = server.destination, !key.contains(where: \.isNewline),
-            language.range(of: "^[a-z]{2,3}$", options: .regularExpression) != nil || language == "auto"
+            validLanguage(language), !server.live
         else { throw SpeechFailure.invalid }
         let boundary = "VazheKey-" + UUID().uuidString
         var body = Data()
@@ -96,7 +101,8 @@ enum SpeechAPI {
         }
         field("model", server.model)
         field("response_format", "json")
-        if language != "auto" { field("language", language) }
+        if language != "auto" { field(server.modern ? "languages[]" : "language", language) }
+        if let hint = server.contextHint { field("prompt", hint) }
         add("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\n")
         add("Content-Type: audio/wav\r\n\r\n")
         body.append(try wav(samples))
@@ -140,6 +146,7 @@ struct MicStatus: Codable, Equatable {
     var message = ""
     var text = ""
     var secondsLeft = 180
+    var liveSpeech = false
 
     func live(at now: Date) -> Bool {
         (0..<5).contains(now.timeIntervalSince(updated))

@@ -7,18 +7,20 @@ import WhisperKit
 private final class RecordingGate: @unchecked Sendable {
     private let lock = NSLock()
     private var file: AVAudioFile?
+    private var feed: LiveFeed?
     private var frames: AVAudioFramePosition = 0
     private var paused = true
     private var broken = false
     private var rate: Double = 1
 
-    func open(_ destination: URL, format: AVAudioFormat) throws {
+    func open(_ destination: URL, format: AVAudioFormat, feed: LiveFeed?) throws {
         let next = try AVAudioFile(
             forWriting: destination, settings: format.settings,
             commonFormat: format.commonFormat, interleaved: format.isInterleaved)
         lock.lock()
         defer { lock.unlock() }
         file = next
+        self.feed = feed
         frames = 0
         paused = false
         broken = false
@@ -31,6 +33,7 @@ private final class RecordingGate: @unchecked Sendable {
         guard !paused, !broken, let file, Double(frames) < 300 * rate else { return }
         do {
             try file.write(from: buffer)
+            feed?.append(buffer)
             frames += AVAudioFramePosition(buffer.frameLength)
         } catch { broken = true }
     }
@@ -50,6 +53,8 @@ private final class RecordingGate: @unchecked Sendable {
     func close() {
         lock.lock()
         file = nil
+        feed?.finish()
+        feed = nil
         paused = true
         lock.unlock()
     }
@@ -79,9 +84,12 @@ final class AudioCapture {
         try audio.start()
     }
 
-    func begin(_ file: URL) throws {
+    func begin(_ file: URL, live: Bool) throws -> LiveFeed? {
         guard let engine, engine.isRunning else { throw SpeechFailure.audio }
-        try gate.open(file, format: engine.inputNode.outputFormat(forBus: 0))
+        let format = engine.inputNode.outputFormat(forBus: 0)
+        let feed = live ? try LiveFeed(format) : nil
+        try gate.open(file, format: format, feed: feed)
+        return feed
     }
     func pause(_ value: Bool) { gate.pause(value) }
     func end() { gate.close() }
