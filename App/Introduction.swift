@@ -33,16 +33,16 @@ struct Introduction: View {
         Step(
             icon: "mic.fill", title: "دیکته در اپ‌های دیگر",
             body:
-                "برای کنترل ضبط از کیبورد، در تنظیمات آیفون Allow Full Access را روشن کنید. میکروفون کیبورد را بزنید. اگر لازم بود، VazheKey را ظرف ۴۵ ثانیه باز کنید تا ضبط خودکار شروع شود.",
+                "برای ضبط، Allow Full Access کیبورد را روشن کنید. روی آیکون VazheKey و سپس میکروفون بزنید. اگر لازم بود، VazheKey را ظرف ۴۵ ثانیه باز کنید تا ضبط خودکار شروع شود.",
             tip:
                 "به برنامهٔ قبلی برگردید. ضبط را تمام و متن را درج کنید. مدت آماده‌باش میکروفون را از تنظیمات گفتار تغییر دهید."
         ),
         Step(
             icon: "sparkles", title: "متن را بازبینی کنید",
             body:
-                "برای ترجمه یا بازنویسی، در تنظیمات یک موتور انتخاب کنید. متن را انتخاب کنید و AI را بزنید. نتیجه را پیش از جایگزینی می‌بینید.",
+                "برای ویرایش یا ترجمه، در تنظیمات یک موتور متن انتخاب کنید. با انتخاب نوشته، ابزارهای ویرایش جای پیشنهادها را می‌گیرند. برای باز کردن ابزارها بدون انتخاب، آیکون VazheKey را لمس کنید.",
             tip:
-                "کلیپ‌ها را دستی اضافه و سنجاق کنید. از تنظیمات، ارتفاع و تم کیبورد را تغییر دهید و هر زمان خواستید همین معرفی را دوباره ببینید."
+                "آخرین کپی را در پنل کلیپ‌بورد ببینید. لمس چرخ‌دنده زبان را عوض می‌کند و نگه داشتن آن تنظیمات را باز می‌کند."
         ),
     ]
 
@@ -97,27 +97,33 @@ struct AppearanceSettings: View {
     private var dark: Bool { style.theme == .automatic ? scheme == .dark : style.theme != .light }
 
     var body: some View {
+        let metrics = KeyboardMetrics(height: CGFloat(style.height))
         Form {
             Section {
-                VStack(spacing: 6) {
+                VStack(spacing: KeyboardMetrics.belowBar) {
                     HStack {
-                        Image(systemName: "doc.on.clipboard")
-                        Spacer()
-                        Label("AI", systemImage: "sparkles")
-                        Spacer()
-                        Image(systemName: "mic.fill")
-                        Spacer()
-                        Image(systemName: "face.smiling")
-                    }.padding(.horizontal, 12).foregroundStyle(dark ? .white : .primary)
-                    HStack(spacing: 4) {
-                        ForEach(["گ", "ک", "م", "ن", "ت", "ا", "ل", "ب", "ی", "س", "ش"], id: \.self) { key in
-                            Text(key).frame(maxWidth: .infinity).frame(height: CGFloat(style.height - 85) / 4)
-                                .foregroundStyle(dark ? Color.white : .black)
-                                .background(
-                                    dark ? Color(white: 0.26) : Color.white, in: RoundedRectangle(cornerRadius: 6))
+                        Text("نسخه").frame(maxWidth: .infinity)
+                        Divider().frame(height: 16)
+                        Text("تست").frame(maxWidth: .infinity)
+                        Divider().frame(height: 16)
+                        Text("تس").frame(maxWidth: .infinity)
+                        VazheMark().frame(width: metrics.bar - 6, height: metrics.bar - 6)
+                    }.font(.subheadline).frame(height: metrics.bar)
+                        .foregroundStyle(dark ? Color.white : Color.black)
+                    VStack(spacing: metrics.gap) {
+                        ForEach(prefs.layout.rows.prefix(2), id: \.self) { row in
+                            HStack(spacing: prefs.layout == .compact ? 3 : 5) {
+                                ForEach(Array(row), id: \.self) { key in
+                                    Text(String(key)).frame(maxWidth: .infinity).frame(height: metrics.keyHeight)
+                                        .foregroundStyle(dark ? Color.white : .black)
+                                        .background(
+                                            dark ? Color(white: 0.26) : Color.white,
+                                            in: RoundedRectangle(cornerRadius: 6))
+                                }
+                            }
                         }
                     }
-                }.padding(9).background(
+                }.environment(\.layoutDirection, .leftToRight).padding(6).background(
                     style.theme == .midnight ? Color.night : (dark ? Color.black : Color.gray.opacity(0.2)),
                     in: RoundedRectangle(cornerRadius: 14))
                 HStack {
@@ -148,7 +154,7 @@ struct AppearanceSettings: View {
                 Button("بازنشانی ظاهر") { prefs.appearance = Appearance() }
             } footer: {
                 Text(
-                    "ارتفاع کمتر، فضای بیشتری برای متن می‌دهد. بخشی از نوار پایین را خود آیفون کنترل می‌کند. پس از تغییرات، کیبورد را ببندید و دوباره باز کنید."
+                    "در نمای پیش‌فرض ارتفاع ۲۷۲ پوینت است. حروف و اعداد همیشه هم‌اندازه‌اند. برای بازگشت به پیش‌فرض «بازنشانی ظاهر» را بزنید. بخشی از نوار پایین را خود آیفون کنترل می‌کند. پس از تغییرات، کیبورد را ببندید و دوباره باز کنید."
                 )
             }
         }.navigationTitle("ظاهر کیبورد")

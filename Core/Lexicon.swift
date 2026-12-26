@@ -6,15 +6,18 @@ struct Lexicon {
     private let known: Set<String>
     private let protected: Set<String>
     private let language: Language
+    private let grid: GlideGrid
 
-    init(language: Language, personal: String = "", dictionary: String = "") {
+    init(language: Language, personal: String = "", dictionary: String = "", layout: PersianLayout = .mobile) {
         self.language = language
+        grid = GlideGrid(
+            rows: language.id == "fa" ? layout.rows : language.rows, hasShift: language.id != "fa" || !layout.fullRows)
         let custom = personal.split(whereSeparator: \.isWhitespace).map(String.init)
         protected = Set(custom.map { $0.lowercased(with: language.locale) })
         var seen = Set<String>()
         let seeds: [String: String] = [
             "fa":
-                "سلام سلامتی خوبی خوبم خوب خداحافظ ممنون متشکرم سپاس لطفاً ببخشید باشه حتماً فردا امروز امشب دیروز می‌خوام می‌خواهم می‌تونم می‌توانم می‌رم می‌روم می‌کنم نمی‌دانم می‌شود می‌خواستم هستم رسیدم چطور چطوری کجایی شما دوست دوستان خیلی عالی درود تهران ایران فارسی پیام ممنونم صبح بخیر روز ساعت وقت خوشحال خوشبختم تبریک جلسه برنامه کیبورد ترجمه هوش مصنوعی",
+                "سلام سلامتی خوبی خوبم خوب خداحافظ ممنون متشکرم سپاس لطفاً ببخشید باشه حتماً فردا امروز امشب دیروز می‌خوام می‌خواهم می‌تونم می‌توانم می‌رم می‌روم می‌کنم نمی‌دانم می‌شود می‌خواستم هستم رسیدم چطور چطوری کجایی شما دوست دوستان خیلی عالی درود تهران ایران فارسی پیام ممنونم صبح بخیر روز ساعت وقت خوشحال خوشبختم تبریک جلسه برنامه کیبورد ترجمه هوش مصنوعی تست",
             "en":
                 "hello help here hey how home hope thanks thank that this there these their tomorrow tonight today work working wonderful world welcome please people meeting message morning good great goodbye keyboard language because beautiful really receive",
             "ar": "السلام عليكم مرحبا أهلا شكرا كيف اليوم صباح الخير مساء النور جزيلًا",
@@ -53,6 +56,8 @@ struct Lexicon {
         "خیلی": ["خوب", "ممنون", "عالی", "زیاد"], "دوستت": ["دارم"], "دوست": ["دارم"],
         "من": ["هم", "می‌خوام", "نمی‌دونم"], "خواهش": ["می‌کنم"], "چه": ["خبر", "ساعت", "کار"],
         "خسته": ["نباشی", "نباشید"], "نگران": ["نباش"], "حالت": ["چطوره"], "حالتون": ["چطوره"],
+        "این": ["یک", "بار", "موضوع"], "یک": ["تست", "نفر", "بار"], "تولدت": ["مبارک"], "دستت": ["درد"],
+        "درد": ["نکنه"], "خدا": ["رو", "حافظ", "کنه"], "ممنون": ["از", "که"], "چطور": ["هستی", "میشه"],
         "good": ["morning", "night"], "thank": ["you"], "see": ["you"], "how": ["are"],
     ]
 
@@ -62,34 +67,69 @@ struct Lexicon {
             context: Self.continuations[previous.lowercased()] ?? [])
     }
 
+    private static let fixes: [String: [String: String]] = [
+        "fa": [
+            "میخوام": "می‌خوام", "میخواهم": "می‌خواهم", "میروم": "می‌روم", "میکنم": "می‌کنم",
+            "میشه": "می‌شه", "نمیدانم": "نمی‌دانم", "نمیدونم": "نمی‌دونم", "حتمن": "حتماً",
+            "سلاام": "سلام", "سلمام": "سلام", "خاهشم": "خواهشم", "میباشد": "می‌باشد",
+            "میخواد": "می‌خواد", "میرم": "می‌رم", "میگم": "می‌گم", "میکنی": "می‌کنی",
+            "میتونم": "می‌تونم", "میتونی": "می‌تونی", "میتوانم": "می‌توانم", "میدونم": "می‌دونم",
+            "میدونی": "می‌دونی", "میکنه": "می‌کنه", "نمیشه": "نمی‌شه", "نمیتونم": "نمی‌تونم",
+            "ممنونن": "ممنون", "تس": "تست", "سلان": "سلام", "سللم": "سلام",
+            "متشکزم": "متشکرم", "ببخشبد": "ببخشید", "خاهش": "خواهش", "خاهیم": "خواهیم",
+            "لطفن": "لطفاً", "مرصی": "مرسی",
+            "متاسفانه": "متأسفانه", "مسول": "مسئول", "تایب": "تایپ",
+        ],
+        "en": [
+            "teh": "the", "thier": "their", "recieve": "receive", "adn": "and", "helo": "hello",
+            "becuase": "because", "wierd": "weird", "tommorow": "tomorrow", "definately": "definitely",
+            "tset": "test", "thnaks": "thanks", "dont": "don't", "didnt": "didn't", "im": "I'm",
+        ],
+    ]
+
+    // Rules also work while the larger bundled dictionary loads.
     func correction(_ token: String) -> String? {
         let lower = token.lowercased(with: language.locale)
-        guard !protected.contains(lower) else { return nil }
-        let fixes = [
-            "fa": [
-                "میخوام": "می‌خوام", "میخواهم": "می‌خواهم", "میروم": "می‌روم", "میکنم": "می‌کنم",
-                "میشه": "می‌شه", "نمیدانم": "نمی‌دانم", "نمیدونم": "نمی‌دونم", "حتمن": "حتماً",
-                "سلاام": "سلام", "سلمام": "سلام", "خاهشم": "خواهشم", "میباشد": "می‌باشد",
-            ],
-            "en": [
-                "teh": "the", "thier": "their", "recieve": "receive", "adn": "and", "helo": "hello",
-                "becuase": "because", "wierd": "weird", "tommorow": "tomorrow", "definately": "definitely",
-            ],
-        ]
-        guard let fixed = fixes[language.id]?[lower] else { return nil }
+        guard !protected.contains(lower), let fixed = Self.fixes[language.id]?[lower] else { return nil }
         return cased(fixed, like: token)
+    }
+
+    private func repair(_ token: String) -> String? {
+        if let fixed = correction(token) { return fixed }
+        let lower = token.lowercased(with: language.locale)
+        guard language.id == "fa" || language.id == "en",
+            !protected.contains(lower), !known.contains(lower),
+            !token.dropFirst().contains(where: \.isUppercase),
+            let match = nearMatch(lower)
+        else { return nil }
+        return cased(match, like: token)
+    }
+
+    // Only the word ending at the caret is eligible. Never commit a prefix
+    // suggestion on space or rewrite part of a URL, handle or identifier.
+    func spaceEdit(before: String, after: String?, enabled: Bool) -> (original: String, replacement: String)? {
+        guard enabled, after?.first?.isLetter != true, after?.first?.isNumber != true else { return nil }
+        let word = Writing.token(before)
+        guard !word.isEmpty else { return nil }
+        let chunk = before.suffix(128).reversed().prefix { !$0.isWhitespace }
+        guard !chunk.contains(where: { $0.isNumber || "@/#_:.\\-".contains($0) }),
+            let fixed = repair(word), fixed != word
+        else { return nil }
+        return (word, fixed + " ")
+    }
+
+    func nextWords(after context: String) -> [String] {
+        guard language.id == "fa" || language.id == "en", context.last?.isWhitespace == true else { return [] }
+        let last = Writing.token(String(context.suffix(64)).trimmingCharacters(in: .whitespaces)).lowercased()
+        let next = Self.continuations[last] ?? []
+        return Array(next.filter { Writing.rtl($0, fallback: language.rtl) == language.rtl }.sorted().prefix(3))
     }
 
     func suggestions(_ token: String, extra: [String] = []) -> [String] {
         let lower = token.lowercased(with: language.locale)
         guard let initial = lower.first else { return [] }
         var result = [String]()
-        if let fixed = correction(token) { result.append(fixed) }
-        if language.id == "fa", result.isEmpty, !known.contains(lower),
-            let alternative = nearMatch(lower)
-        {
-            result.append(alternative)
-        }
+        if let fixed = repair(token) { result.append(fixed) }
         for word in extra + (entries[initial] ?? []) {
             let comparison =
                 language.id == "fa" && !protected.contains(word) ? word : word.lowercased(with: language.locale)
@@ -101,8 +141,8 @@ struct Lexicon {
         return result
     }
 
-    // Offer a single unambiguous transposition or doubled-key repair. Never
-    // silently apply a dictionary guess to a name or uncommon Persian word.
+    // A swapped pair or repeated letter outranks other single edits. If two
+    // candidates at the same priority are known words, leave the input alone.
     private func nearMatch(_ token: String) -> String? {
         var letters = Array(token)
         guard (4...16).contains(letters.count), !protected.contains(token) else { return nil }
@@ -120,7 +160,34 @@ struct Lexicon {
                 letters.swapAt(i - 1, i)
             }
         }
-        return matches.count == 1 ? matches.first : nil
+        if !matches.isEmpty { return matches.count == 1 ? matches.first : nil }
+        guard letters.count >= 5 else { return nil }
+        let alphabet = Array(grid.rows.joined())
+        guard letters.allSatisfy({ alphabet.contains($0) }) else { return nil }
+        for i in letters.indices {
+            var copy = letters
+            copy.remove(at: i)
+            let shorter = String(copy)
+            if known.contains(shorter) { matches.insert(shorter) }
+            let original = letters[i]
+            for letter in alphabet {
+                if let p = grid.positions[original], let q = grid.positions[letter],
+                    Glide.distance(p, q) <= 1.5
+                {
+                    letters[i] = letter
+                    let neighbor = String(letters)
+                    if known.contains(neighbor) { matches.insert(neighbor) }
+                    letters[i] = original
+                }
+                var longer = letters
+                longer.insert(letter, at: i)
+                let candidate = String(longer)
+                if known.contains(candidate) { matches.insert(candidate) }
+                if matches.count > 1 { return nil }
+            }
+        }
+        // A missing final letter is indistinguishable from an unfinished prefix.
+        return matches.first
     }
 
     private func cased(_ word: String, like token: String) -> String {
@@ -140,6 +207,21 @@ struct Clip: Identifiable, Codable, Equatable {
 }
 
 enum Shelf {
+    static func preview(_ value: String?) -> String? {
+        guard let value, value.count <= 8000, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return value
+    }
+
+    static func pinning(_ text: String, to items: [Clip], now: Date = Date()) -> [Clip]? {
+        guard let text = preview(text) else { return nil }
+        var clips = adding(text, to: items, now: now)
+        guard let index = clips.firstIndex(where: { $0.text == text }) else { return nil }
+        clips[index].pinned = true
+        return visible(clips, now: now)
+    }
+
     static func visible(_ items: [Clip], now: Date = Date()) -> [Clip] {
         let valid = items.filter { $0.pinned || now.timeIntervalSince($0.date) < 3600 }
         return valid.filter(\.pinned) + valid.filter { !$0.pinned }

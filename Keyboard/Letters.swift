@@ -5,6 +5,13 @@ struct Letters: View {
     let regular: Color
     let control: Color
     let accent: Color
+    let metrics: KeyboardMetrics
+    let values: [[String]]
+    let hasShift: Bool
+    @State private var keyCenter: CGPoint?
+    private var inset: CGFloat {
+        board.fa && board.prefs.layout == .compact ? 1.5 : 2.5
+    }
     @State private var trail: [CGPoint] = []
     @State private var pressed = ""
     @State private var hold: Task<Void, Never>?
@@ -14,28 +21,32 @@ struct Letters: View {
 
     var body: some View {
         GeometryReader { geo in
-            let height = (geo.size.height - 10) / 3
-            VStack(spacing: 5) {
+            let height = metrics.keyHeight
+            // Include half of each visual gap in the adjacent key's hit area.
+            VStack(spacing: 0) {
                 ForEach(0..<3, id: \.self) { row in
-                    let keys = Array(board.letterRows[row])
+                    let keys = values[row]
                     HStack(spacing: 0) {
-                        if row == 2 && board.hasShift {
+                        if row == 2 && hasShift {
                             Button {
-                                board.shifted = true
+                                board.shifted.toggle()
                             } label: {
-                                Image(systemName: "shift").frame(maxWidth: .infinity, maxHeight: .infinity)
-                                    .background(control, in: RoundedRectangle(cornerRadius: 7))
-                            }.accessibilityLabel("تغییر نویسه‌ها").padding(.horizontal, 1.5)
+                                Image(systemName: board.shifted ? "shift.fill" : "shift").frame(
+                                    maxWidth: .infinity, maxHeight: .infinity
+                                )
+                                .background(control, in: RoundedRectangle(cornerRadius: 7))
+                            }.accessibilityLabel("تغییر نویسه‌ها").padding(.horizontal, inset).padding(
+                                .top, metrics.gap / 2)
                         }
                         ForEach(keys.indices, id: \.self) { index in
-                            let count = keys.count + (row == 2 ? (board.hasShift ? 2 : 1) : 0)
-                            let left = row == 2 && board.hasShift ? 1 : 0
+                            let count = keys.count + (row == 2 ? (hasShift ? 2 : 1) : 0)
+                            let left = row == 2 && hasShift ? 1 : 0
                             let width = geo.size.width / CGFloat(count)
                             let center = CGPoint(
                                 x: (CGFloat(index + left) + 0.5) * width,
-                                y: CGFloat(row) * (height + 5) + height / 2)
+                                y: metrics.centerY(row: row))
                             letterKey(
-                                String(keys[index]), row: row, index: index, center: center, size: geo.size,
+                                keys[index], row: row, index: index, center: center, size: geo.size,
                                 height: height
                             )
                             .frame(width: width)
@@ -43,15 +54,20 @@ struct Letters: View {
                         if row == 2 {
                             RepeatDelete(action: board.erase)
                                 .background(control, in: RoundedRectangle(cornerRadius: 7))
-                                .padding(.horizontal, 1.5)
+                                .padding(.horizontal, inset).padding(.top, metrics.gap / 2)
                         }
-                    }.frame(height: height)
+                    }.frame(height: height + (row == 1 ? metrics.gap : metrics.gap / 2))
                 }
             }
             .coordinateSpace(name: "letterGrid")
             .overlay {
                 if let strip {
                     popover(strip, height: height)
+                } else if let center = keyCenter, !board.cursorMode {
+                    let bubble = metrics.previewHeight
+                    KeyPreview(text: pressed, height: bubble, regular: regular)
+                        .position(
+                            x: min(geo.size.width - 22, max(22, center.x)), y: center.y - height / 2 - bubble / 2 - 4)
                 } else if trail.count > 1 {
                     Path { p in p.addLines(trail) }
                         .stroke(
@@ -69,9 +85,12 @@ struct Letters: View {
     private func letterKey(_ letter: String, row: Int, index: Int, center: CGPoint, size: CGSize, height: CGFloat)
         -> some View
     {
-        let options = KeyAlternates.choices(
-            for: letter, row: row, index: index, language: board.language.id,
-            persianDigits: board.prefs.usePersianDigits)
+        let options =
+            board.symbols || board.shifted
+            ? []
+            : KeyAlternates.choices(
+                for: letter, row: row, index: index, language: board.language.id,
+                persianDigits: board.prefs.usePersianDigits)
         return Text(board.cursorMode ? "" : letter)
             .font(.system(size: min(22, height * 0.68)))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -83,17 +102,20 @@ struct Letters: View {
             }
             .background(pressed == letter ? accent.opacity(0.38) : regular, in: RoundedRectangle(cornerRadius: 6))
             .shadow(color: .black.opacity(0.15), radius: 0, y: 1)
-            .padding(.horizontal, 1.5).contentShape(Rectangle())
+            .padding(.horizontal, inset)
+            .padding(.top, row == 0 ? 0 : metrics.gap / 2)
+            .padding(.bottom, row == 2 ? 0 : metrics.gap / 2)
+            .contentShape(Rectangle())
             .gesture(stroke(letter: letter, options: options, center: center, size: size, height: height))
             .accessibilityLabel(letter).accessibilityAddTraits(.isButton)
-            .accessibilityAction { board.type(letter) }
+            .accessibilityAction { insert(letter) }
             .accessibilityActions {
                 ForEach(options, id: \.self) { option in Button(option) { board.type(option) } }
             }
     }
 
     private func popover(_ strip: AlternateStrip, height: CGFloat) -> some View {
-        let h: CGFloat = board.prefs.suggestions || board.needsSwipeChoice ? 41 : 29
+        let h = metrics.previewHeight
         return HStack(spacing: 0) {
             ForEach(strip.labels.indices, id: \.self) { i in
                 Text(strip.labels[i])
@@ -118,6 +140,7 @@ struct Letters: View {
             .onChanged { value in
                 if pressed.isEmpty {
                     pressed = letter
+                    keyCenter = center
                     trail = [value.startLocation]
                     if !options.isEmpty {
                         hold = Task { @MainActor in
@@ -139,7 +162,11 @@ struct Letters: View {
                     }
                     return
                 }
-                if Glide.distance(value.location, value.startLocation) > 11 { hold?.cancel() }
+                let travel = Glide.distance(value.location, value.startLocation)
+                if travel > 11 { hold?.cancel() }
+                if travel > (board.canSwipe ? max(18, min(size.width / 20, height * 0.72)) : 24) {
+                    keyCenter = nil
+                }
                 guard board.canSwipe, let point = trail.last, Glide.distance(point, value.location) > 1.8 else {
                     return
                 }
@@ -160,22 +187,43 @@ struct Letters: View {
                     })
                 {
                     let path = points.map { point in
-                        CGPoint(x: point.x * 11 / size.width, y: (point.y + 2.5) * 3 / (size.height + 5))
+                        metrics.gridPoint(point, width: size.width)
                     }
                     board.swipe(path)
                 } else if Glide.distance(value.startLocation, value.location) < 24 {
-                    board.type(letter)
+                    insert(letter)
                 }
             }
     }
 
+    private func insert(_ letter: String) {
+        board.type(letter.replacingOccurrences(of: "◌", with: ""))
+    }
+
     private func reset() {
+        keyCenter = nil
         hold?.cancel()
         hold = nil
         pressed = ""
         strip = nil
         highlight = nil
         trail.removeAll(keepingCapacity: true)
+    }
+}
+
+struct KeyPreview: View {
+    let text: String
+    let height: CGFloat
+    let regular: Color
+    var body: some View {
+        Text(text).font(.system(size: height * 0.72, weight: .medium))
+            .lineLimit(1).minimumScaleFactor(0.65)
+            .frame(width: 44, height: height)
+            .background(regular, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.16)))
+            .shadow(color: .black.opacity(0.28), radius: 3, y: 2)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 

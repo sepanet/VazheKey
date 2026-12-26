@@ -22,17 +22,37 @@ struct Keys: View {
     private var rtl: Bool { board.language.rtl }
 
     var body: some View {
-        VStack(spacing: 3) {
-            if board.pane == .keys && (board.prefs.suggestions || board.needsSwipeChoice) && !board.symbols {
-                suggestions
-            }
-            HStack(spacing: 4) {
-                if board.pane == .keys && board.fa && board.prefs.layout.fullRows {
-                    Button(board.language.id.uppercased()) { board.nextLanguage() }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityLabel("زبان بعدی")
-                } else {
-                    tool(.options, "slider.horizontal.3", "تنظیمات")
+        GeometryReader { bounds in
+            let metrics = KeyboardMetrics(height: bounds.size.height)
+            VStack(spacing: KeyboardMetrics.belowBar) {
+                bar(height: metrics.bar)
+                content(metrics).frame(maxWidth: .infinity, maxHeight: .infinity).zIndex(1)
+                if board.pane != .keys && board.globe {
+                    HStack {
+                        globe.frame(width: 48, height: 28)
+                        Spacer()
+                    }
                 }
+            }
+            .padding(KeyboardMetrics.inset)
+        }
+        .buttonStyle(.plain)
+        .tint(accent)
+        .background(surface)
+        .environment(\.colorScheme, dark ? .dark : .light)
+        .environment(\.layoutDirection, .leftToRight)
+        .dynamicTypeSize(...DynamicTypeSize.large)
+    }
+
+    private func bar(height: CGFloat) -> some View {
+        let tools = board.pane != .keys || board.bar.tools
+        return HStack(spacing: 4) {
+            if tools {
+                Button(action: board.translate) {
+                    Image(systemName: UIImage(systemName: "translate") == nil ? "character.bubble" : "translate")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }.accessibilityLabel("ترجمهٔ متن")
                 tool(.clips, "doc.on.clipboard", "کلیپ‌بورد")
                 Button {
                     board.open(.edit)
@@ -50,28 +70,31 @@ struct Keys: View {
                                 .allowsHitTesting(false)
                         }
                     }
-                tool(.emoji, "face.smiling", "ایموجی")
                 Button {
-                    if board.pane == .keys { board.owner?.dismissKeyboard() } else { board.open(.keys) }
+                    board.owner?.dismissKeyboard()
                 } label: {
-                    Image(systemName: board.pane == .keys ? "keyboard.chevron.compact.down" : "keyboard")
+                    Image(systemName: "keyboard.chevron.compact.down")
                         .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
-                }.accessibilityLabel(board.pane == .keys ? "بستن کیبورد" : "تایپ")
-            }.font(.system(size: 17, weight: .medium)).frame(height: 34).padding(.horizontal, 4)
-            content.frame(maxWidth: .infinity, maxHeight: .infinity).zIndex(1)
-            if board.pane != .keys && board.globe {
-                HStack {
-                    globe.frame(width: 48, height: 28)
-                    Spacer()
-                }
+                }.accessibilityLabel("بستن کیبورد")
+            } else {
+                suggestions.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-        }
-        .buttonStyle(.plain)
-        .padding(4).tint(accent)
-        .background(surface)
-        .environment(\.colorScheme, dark ? .dark : .light)
-        .environment(\.layoutDirection, .leftToRight)
-        .dynamicTypeSize(...DynamicTypeSize.large)
+            Button {
+                if board.pane == .keys { board.bar.toggle() } else { board.open(.keys) }
+            } label: {
+                Group {
+                    if tools {
+                        Image(systemName: "keyboard")
+                            .frame(width: height - 4, height: height - 4)
+                            .background(accent.opacity(0.13), in: Circle())
+                    } else {
+                        VazheMark().frame(width: height - 6, height: height - 6)
+                    }
+                }
+                .frame(width: max(42, height), height: height).contentShape(Rectangle())
+            }
+            .accessibilityLabel(tools ? "بازگشت به تایپ" : "ابزارهای VazheKey")
+        }.font(.system(size: 17, weight: .medium)).frame(height: height)
     }
 
     private func tool(_ item: Board.Pane, _ icon: String, _ label: String) -> some View {
@@ -86,13 +109,13 @@ struct Keys: View {
         }.accessibilityLabel(label)
     }
 
-    @ViewBuilder private var content: some View {
+    @ViewBuilder private func content(_ metrics: KeyboardMetrics) -> some View {
         switch board.pane {
-        case .keys: typing
+        case .keys: typing(metrics)
         case .edit: Actions(board: board)
         case .clips:
             ShelfView(
-                items: board.clips, notice: board.notice, paste: board.paste,
+                items: board.clips, notice: board.notice, canRead: board.full && board.proxy?.isSecureTextEntry != true,
                 save: board.save,
                 insert: {
                     board.type($0)
@@ -143,16 +166,12 @@ struct Keys: View {
     }
 
     private var suggestions: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             if board.cursorMode {
                 Label("برای جابه‌جایی نشانگر انگشت را بکشید", systemImage: "arrow.left.and.right")
             } else if board.suggestions.isEmpty {
-                if board.notice.isEmpty {
-                    Button(board.language.name) { board.nextLanguage() }
-                        .foregroundStyle(.secondary).frame(maxWidth: .infinity)
-                        .accessibilityLabel("زبان بعدی")
-                } else {
-                    Text(board.notice).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                if !board.notice.isEmpty {
+                    Text(board.notice).foregroundStyle(.secondary)
                 }
             } else {
                 if board.needsSwipeChoice {
@@ -160,6 +179,7 @@ struct Keys: View {
                         .accessibilityLabel("انتخاب واژه برای درج")
                 }
                 ForEach(board.suggestions, id: \.self) { item in
+                    if item != board.suggestions.first { Divider().frame(height: 17) }
                     Button {
                         board.accept(item)
                     } label: {
@@ -170,72 +190,63 @@ struct Keys: View {
             }
         }
         .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
-        .font(.subheadline).frame(height: 25)
+        .font(.subheadline)
     }
 
-    private var typing: some View {
+    private func typing(_ metrics: KeyboardMetrics) -> some View {
         GeometryReader { proxy in
-            let keyHeight = max(18, (proxy.size.height - 15) / 4)
-            VStack(spacing: 5) {
-                if board.symbols || board.shifted {
-                    ForEach(0..<3, id: \.self) { index in
-                        HStack(spacing: 3) {
-                            if index == 2 { shiftKey }
-                            let keys = rows[index]
-                            ForEach(keys.indices, id: \.self) { i in
-                                let value =
-                                    board.shifted && !board.symbols && !rtl
-                                    ? keys[i].uppercased(with: board.language.locale) : keys[i]
-                                key(value) { board.type(value.replacingOccurrences(of: "◌", with: "")) }
-                            }
-                            if index == 2 { deleteKey }
-                        }.frame(height: keyHeight)
-                    }
-                } else {
-                    Letters(board: board, regular: regular, control: control, accent: accent)
-                        .frame(height: keyHeight * 3 + 10)
-                }
-                bottom(width: proxy.size.width).frame(height: keyHeight)
+            VStack(spacing: metrics.gap) {
+                Letters(
+                    board: board, regular: regular, control: control, accent: accent, metrics: metrics,
+                    values: rows, hasShift: board.symbols || board.shifted || board.hasShift
+                )
+                .frame(height: metrics.characterHeight)
+                bottom(width: proxy.size.width).frame(height: metrics.keyHeight)
             }
         }
     }
 
-    private var shiftKey: some View {
-        key(board.shifted ? "shift.fill" : "shift", icon: true, special: true) { board.shifted.toggle() }
-            .accessibilityLabel("تغییر نویسه‌ها")
-    }
-    private var deleteKey: some View {
-        RepeatDelete(action: board.erase).background(control, in: RoundedRectangle(cornerRadius: 7))
-    }
-
     private func bottom(width: CGFloat) -> some View {
-        let compact = board.fa && board.prefs.layout.fullRows
-        let ratio: CGFloat = compact ? (board.globe ? 0.42 : 0.49) : (board.globe ? 0.28 : 0.33)
+        let simple = board.fa && board.prefs.layout.fullRows
+        let ratio: CGFloat = simple ? (board.globe ? 0.34 : 0.40) : (board.globe ? 0.25 : 0.30)
         return HStack(spacing: 4) {
             key(board.symbols ? "ABC" : (rtl ? "۱۲۳" : "123"), special: true) {
+                board.bar.resume()
                 board.symbols.toggle()
                 board.shifted = false
                 board.refresh()
             }
             if board.globe { globe }
-            if board.fa && board.prefs.layout.fullRows {
-                key("gearshape.fill", icon: true, special: true) { board.open(.options) }.accessibilityLabel(
-                    "تنظیمات و زبان‌ها")
-            } else {
-                key(board.language.id.uppercased(), special: true) { board.nextLanguage() }.accessibilityLabel(
-                    "زبان بعدی")
-                key(rtl ? "،" : ",") { board.type(rtl ? "،" : ",") }
-            }
-            CursorSpace(board: board, regular: regular)
-                .frame(width: max(72, width * ratio))
+            Image(systemName: "gearshape.fill").font(.system(size: 17))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(control, in: RoundedRectangle(cornerRadius: 7)).contentShape(Rectangle())
+                .gesture(
+                    LongPressGesture(minimumDuration: 0.4).exclusively(before: TapGesture())
+                        .onEnded { value in
+                            switch value {
+                            case .first:
+                                UISelectionFeedbackGenerator().selectionChanged()
+                                board.open(.options)
+                            case .second: board.nextLanguage()
+                            }
+                        }
+                )
+                .accessibilityLabel("زبان بعدی")
+                .accessibilityHint("برای تنظیمات نگه دارید.")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { board.nextLanguage() }
+                .accessibilityAction(named: "تنظیمات") { board.open(.options) }
+            key("face.smiling", icon: true, special: true) { board.open(.emoji) }.accessibilityLabel("ایموجی")
+            if !simple { key(rtl ? "،" : ",") { board.type(rtl ? "،" : ",") } }
+            CursorSpace(board: board, regular: regular).frame(width: max(70, width * ratio))
             if rtl { key("نیم", special: true) { board.type("\u{200c}") }.accessibilityLabel("نیم‌فاصله") }
-            if !board.fa || !board.prefs.layout.fullRows { key(".") { board.type(".") } }
+            if !simple { key(".") { board.type(".") } }
             key("return", icon: true, special: true, actionKey: true) { board.type("\n") }.accessibilityLabel("بازگشت")
         }
     }
 
     private var rows: [[String]] {
-        var list = board.language.rows
+        var list = board.letterRows
         if board.symbols {
             let digits = board.language.id == "fa" && board.prefs.usePersianDigits ? "۱۲۳۴۵۶۷۸۹۰" : "1234567890"
             if board.shifted {
@@ -259,7 +270,12 @@ struct Keys: View {
                 Array("؟!؛«»ـ").map { String($0) },
             ]
         }
-        return list.map { row in row.map { String($0) } }
+        return list.map { row in
+            row.map {
+                let letter = String($0)
+                return board.shifted && !board.symbols && !rtl ? letter.uppercased(with: board.language.locale) : letter
+            }
+        }
     }
 
     private var globe: some View {
@@ -281,14 +297,20 @@ struct Keys: View {
             .background(actionKey ? Color.lagoon : (special ? control : regular), in: RoundedRectangle(cornerRadius: 7))
             .shadow(color: .black.opacity(0.14), radius: 0, y: 1)
             .contentShape(Rectangle())
-        }.buttonStyle(KeyPress())
+        }.buttonStyle(KeyPress(preview: !special && !icon ? title : nil, regular: regular))
     }
 
 }
 
 private struct KeyPress: ButtonStyle {
+    let preview: String?
+    let regular: Color
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.opacity(configuration.isPressed ? 0.55 : 1)
+        configuration.label.opacity(configuration.isPressed ? 0.55 : 1).overlay(alignment: .top) {
+            if let preview, configuration.isPressed {
+                KeyPreview(text: preview, height: 36, regular: regular).offset(y: -40)
+            }
+        }
     }
 }
 

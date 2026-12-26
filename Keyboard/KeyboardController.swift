@@ -21,7 +21,7 @@ final class KeyboardController: UIInputViewController {
             host.view.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
         ])
         host.didMove(toParent: self)
-        height = view.heightAnchor.constraint(equalToConstant: 256)
+        height = view.heightAnchor.constraint(equalToConstant: CGFloat(Appearance().height))
         height?.priority = UILayoutPriority(999)
         height?.isActive = true
     }
@@ -53,6 +53,7 @@ final class Board: ObservableObject {
     enum Pane { case keys, emoji, clips, edit, voice, options }
     weak var owner: KeyboardController?
     var proxy: (any UITextDocumentProxy)? { owner?.textDocumentProxy }
+    @Published var bar = KeyboardBar()
     @Published var pane: Pane = .keys
     @Published var prefs = Preferences()
     @Published var language = Language.persian
@@ -66,6 +67,7 @@ final class Board: ObservableObject {
     @Published var pendingMic = false
     @Published var launch: MicLaunch?
     @Published var editAction: EditAction?
+    @Published var editSession = UUID()
     @Published var cursorMode = false
     private(set) var clipboardSource = false
     private var anchor: EditAnchor?
@@ -89,6 +91,8 @@ final class Board: ObservableObject {
     private var lastDocument: UUID?
     private var lexicon = Lexicon(language: .persian)
     private var suggestedFor = ""
+    private var nextAt: EditAnchor?
+    private var undoneAt: EditAnchor?
     private var search: Task<Void, Never>?
     private var loadWords: Task<Void, Never>?
     private let checker = UITextChecker()
@@ -103,6 +107,9 @@ final class Board: ObservableObject {
     }
 
     func reset() {
+        bar = KeyboardBar()
+        nextAt = nil
+        undoneAt = nil
         leaveMic()
         launch = nil
         editAction = nil
@@ -148,6 +155,8 @@ final class Board: ObservableObject {
     }
 
     func use(_ language: Language, remember: Bool = true) {
+        bar.resume()
+        undoneAt = nil
         self.language = language
         glided = nil
         pendingSwipe = nil
@@ -160,14 +169,15 @@ final class Board: ObservableObject {
         pane = .keys
         loadWords?.cancel()
         let personal = prefs.personalWords
-        lexicon = Lexicon(language: language, personal: personal)
+        let layout = prefs.layout
+        lexicon = Lexicon(language: language, personal: personal, layout: layout)
         systemLanguage = UITextChecker.availableLanguages.first { $0 == language.id || $0.hasPrefix(language.id + "_") }
         if ["fa", "en"].contains(language.id) {
             loadWords = Task {
                 let result = await Task.detached(priority: .utility) {
                     let file = Bundle.main.url(forResource: language.id, withExtension: "txt")
                     let words = file.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
-                    return Lexicon(language: language, personal: personal, dictionary: words)
+                    return Lexicon(language: language, personal: personal, dictionary: words, layout: layout)
                 }.value
                 guard !Task.isCancelled else { return }
                 self.lexicon = result
@@ -190,8 +200,11 @@ final class Board: ObservableObject {
             reset()
             updateTraits()
         }
+        let selected = proxy?.isSecureTextEntry != true && proxy?.selectedText?.isEmpty == false
+        bar.selection(selected)
         if pane == .edit && !clipboardSource && (editAction == nil || source.isEmpty) { captureSelection() }
         search?.cancel()
+        nextAt = nil
         if let pendingSwipe, pane == .keys, canSwipe, let proxy,
             pendingSwipe.anchor == editAnchor(proxy)
         {
@@ -211,7 +224,14 @@ final class Board: ObservableObject {
             proxy?.selectedText?.isEmpty != false, let context = proxy?.documentContextBeforeInput
         else { return }
         let token = Writing.token(context)
-        guard !token.isEmpty else { return }
+        if token.isEmpty {
+            let options = lexicon.nextWords(after: context)
+            if !options.isEmpty, let proxy {
+                nextAt = editAnchor(proxy)
+                suggestions = options
+            }
+            return
+        }
         search = Task {
             try? await Task.sleep(nanoseconds: 45_000_000)
             guard !Task.isCancelled else { return }
@@ -233,6 +253,7 @@ final class Board: ObservableObject {
     }
 
     func swipe(_ path: [CGPoint]) {
+        bar.resume()
         guard canSwipe, let proxy, proxy.selectedText?.isEmpty != false else { return }
         search?.cancel()
         pendingSwipe = nil
@@ -240,6 +261,7 @@ final class Board: ObservableObject {
         undo = nil
         suggestions = []
         suggestedFor = ""
+        nextAt = nil
         let original = editAnchor(proxy)
         let previous = Writing.token(String((original.before ?? "").suffix(64)).trimmingCharacters(in: .whitespaces))
         let prediction = lexicon.prediction(
@@ -285,22 +307,26 @@ final class Board: ObservableObject {
     }
 
     func type(_ key: String) {
+        bar.resume()
         notice = ""
         glided = nil
         pendingSwipe = nil
         guard let proxy else { return }
         undo = nil
+        let skip = undoneAt
+        undoneAt = nil
         if key == " ", prefs.correction, !restricted, proxy.selectedText?.isEmpty != false,
-            let before = proxy.documentContextBeforeInput
+            skip == nil || skip != editAnchor(proxy),
+            let before = proxy.documentContextBeforeInput,
+            let edit = lexicon.spaceEdit(
+                before: before, after: proxy.documentContextAfterInput, enabled: prefs.correction)
         {
-            let word = Writing.token(before)
-            if let fixed = lexicon.correction(word) {
-                for _ in word { proxy.deleteBackward() }
-                proxy.insertText(fixed + " ")
-                undo = (word, fixed + " ", proxy.documentIdentifier)
-                refresh()
-                return
-            }
+            for _ in edit.original { proxy.deleteBackward() }
+            proxy.insertText(edit.replacement)
+            undo = (edit.original, edit.replacement, proxy.documentIdentifier)
+            shifted = false
+            refresh()
+            return
         }
         let text = Writing.insertion(
             key, before: proxy.documentContextBeforeInput,
@@ -311,6 +337,7 @@ final class Board: ObservableObject {
     }
 
     func accept(_ item: String) {
+        bar.resume()
         if let pendingSwipe {
             guard let proxy, pendingSwipe.anchor == editAnchor(proxy), canSwipe,
                 pendingSwipe.choices.contains(item)
@@ -322,6 +349,14 @@ final class Board: ObservableObject {
             return
         }
         guard let proxy, proxy.selectedText?.isEmpty != false, let before = proxy.documentContextBeforeInput else {
+            return
+        }
+        if let nextAt {
+            guard nextAt == editAnchor(proxy), suggestions.contains(item) else {
+                refresh()
+                return
+            }
+            type(item + " ")
             return
         }
         if let glided, glided.document == proxy.documentIdentifier, glided.choices.contains(item),
@@ -343,6 +378,7 @@ final class Board: ObservableObject {
     }
 
     func erase() {
+        bar.resume()
         if pendingSwipe != nil {
             pendingSwipe = nil
             refresh()
@@ -354,6 +390,7 @@ final class Board: ObservableObject {
         {
             for _ in undo.new { proxy.deleteBackward() }
             proxy.insertText(undo.original)
+            if !undo.original.isEmpty { undoneAt = editAnchor(proxy) }
         } else {
             proxy.deleteBackward()
         }
@@ -361,7 +398,15 @@ final class Board: ObservableObject {
         refresh()
     }
 
+    func translate() {
+        if pane != .edit { open(.edit) }
+        editSession = UUID()
+        if !clipboardSource { captureSelection() }
+        editAction = .translate
+    }
+
     func open(_ item: Pane) {
+        bar.resume()
         if pane == .voice {
             cancelLaunch()
             leaveMic()
@@ -390,7 +435,9 @@ final class Board: ObservableObject {
                 let item = MicLaunch(server: Store.settings.speechServer)
                 if Store.write(item, "mic-launch") { launch = item } else { notice = "درخواست ضبط ذخیره نشد." }
             }
-        case .clips: clips = Store.clips
+        case .clips:
+            full = owner?.hasFullAccess ?? false
+            clips = Store.clips
         default: break
         }
         refresh()
@@ -435,21 +482,6 @@ final class Board: ObservableObject {
         clips = items
     }
 
-    func paste() {
-        guard full else {
-            notice = "کلیپ‌بورد سیستم نیاز به دسترسی کامل دارد."
-            return
-        }
-        guard let value = UIPasteboard.general.string, !value.isEmpty else {
-            notice = "متن در دسترس نیست."
-            return
-        }
-        guard value.count <= 8000, clips.filter(\.pinned).count < 30 else {
-            notice = "حداکثر ۸۰۰۰ نویسه و ۳۰ مورد سنجاق‌شده."
-            return
-        }
-        save(Shelf.adding(value, to: clips))
-    }
 }
 
 extension Board {

@@ -1,24 +1,25 @@
 import Foundation
 
 enum PersianLayout: String, Codable, CaseIterable {
-    case mobile, compact, standard, classic
+    case mobile, compact, standard, classic, heli
     var name: String {
         switch self {
         case .mobile: return "مانند Gboard"
-        case .compact: return "جمع‌وجور • HeliBoard"
+        case .compact: return "کلیدهای پهن"
+        case .heli: return "چیدمان قبلی • HeliBoard"
         case .standard: return "استاندارد فارسی"
         case .classic: return "کلاسیک VazheKey"
         }
     }
     var rows: [String] {
         switch self {
-        case .mobile: return ["ضصقفغعهخحجچ", "شسیبلاتنمکگ", "ظطژزرذدپوث"]
-        case .compact: return ["ضصثقفغعهخحج", "شسیبلاتنمکگ", "ظطژزرذدپوچ"]
+        case .mobile, .compact: return ["ضصقفغعهخحجچ", "شسیبلاتنمکگ", "ظطژزرذدپوث"]
+        case .heli: return ["ضصثقفغعهخحج", "شسیبلاتنمکگ", "ظطژزرذدپوچ"]
         case .standard: return ["ضصثقفغعهخحجچ", "شسیبلاتنمکگ", "ظطزرذدپوژ"]
         case .classic: return Language.persian.rows
         }
     }
-    var fullRows: Bool { self == .mobile || self == .compact }
+    var fullRows: Bool { self == .mobile || self == .compact || self == .heli }
 }
 
 // The same geometry drives rendering and recognition. Coordinates use key widths

@@ -7,7 +7,9 @@ struct Actions: View {
         if let action = board.editAction, !board.source.isEmpty {
             EditPanel(
                 source: board.source, prefs: board.prefs, canConnect: board.full, persian: board.fa,
-                initial: action, inserting: board.insertingEdit, apply: board.replace, close: { board.open(.keys) })
+                initial: action, inserting: board.insertingEdit, apply: board.replace, close: { board.open(.keys) }
+            )
+            .id(board.editSession)
         } else {
             ScrollView {
                 VStack(spacing: 10) {

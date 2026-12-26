@@ -16,7 +16,7 @@ struct VazheKeyApp: App {
             TabView(selection: $tab) {
                 NavigationStack { Workspace(prefs: $prefs, voice: voice) }
                     .tabItem { Label("نوشتن", systemImage: "square.and.pencil") }.tag(0)
-                NavigationStack { History() }
+                NavigationStack { History(active: tab == 1) }
                     .tabItem { Label("کلیپ‌بورد", systemImage: "doc.on.clipboard") }.tag(1)
                 NavigationStack { Setup(prefs: $prefs) }
                     .tabItem { Label("تنظیمات", systemImage: "gearshape") }.tag(2)
@@ -228,6 +228,7 @@ private struct Workspace: View {
 }
 
 private struct History: View {
+    let active: Bool
     @State private var clips = Store.clips
     @State private var message = ""
     @Environment(\.scenePhase) private var phase
@@ -245,19 +246,10 @@ private struct History: View {
         VStack {
             HelpTip(
                 "راهنمای کلیپ‌بورد",
-                "افزودن از کلیپ‌بورد فقط با درخواست شما انجام می‌شود. در این صفحه روی هر متن بزنید تا کپی شود. در کیبورد روی همان مورد بزنید تا درج شود. موارد موقت بعد از یک ساعت پنهان می‌شوند."
+                "با بازکردن این صفحه، آخرین متن کپی‌شده را می‌بینید. تنها در صورت سنجاق کردن، برنامه آن را نگه می‌دارد. روی متن بزنید تا کپی شود. در کیبورد، لمس متن آن را درج می‌کند. حذف از فهرست ذخیره‌شده‌ها کلیپ‌بورد آیفون را پاک نمی‌کند."
             ).padding(.horizontal)
             ShelfView(
-                items: clips, notice: message,
-                paste: {
-                    guard let text = UIPasteboard.general.string, !text.isEmpty, text.count <= 8000,
-                        clips.filter(\.pinned).count < 30
-                    else {
-                        message = "متن قابل افزودن نیست. حداکثر ۸۰۰۰ نویسه و ۳۰ مورد."
-                        return
-                    }
-                    save(Shelf.adding(text, to: clips))
-                }, save: save,
+                items: clips, notice: message, canRead: active, keyboard: false, save: save,
                 insert: {
                     UIPasteboard.general.setItems([["public.utf8-plain-text": $0]], options: [.localOnly: true])
                     message = "کپی شد."
@@ -265,7 +257,7 @@ private struct History: View {
             )
         }
         .navigationTitle("کلیپ‌بورد")
-        .onAppear { save(Store.clips) }
+        .onAppear { clips = Store.clips }
         .onChange(of: phase) { _, phase in if phase == .active { clips = Store.clips } }
     }
 }

@@ -26,7 +26,7 @@ final class DictationTests: XCTestCase {
     }
 
     func testHeights() {
-        XCTAssertEqual(Appearance().points(landscape: false), 256)
+        XCTAssertEqual(Appearance().points(landscape: false), 272)
         XCTAssertEqual(Appearance(height: 1).points(landscape: false), 216)
         XCTAssertEqual(Appearance(height: 500).points(landscape: false), 320)
         XCTAssertEqual(Appearance(height: 216).points(landscape: true), 170)

@@ -17,7 +17,7 @@ enum KeyboardTheme: String, Codable, CaseIterable {
 }
 
 struct Appearance: Equatable, Codable {
-    var height = 256
+    var height = 272
     var theme = KeyboardTheme.automatic
     func points(landscape: Bool) -> Int {
         let clamped = min(320, max(216, height))
