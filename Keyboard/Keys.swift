@@ -23,7 +23,9 @@ struct Keys: View {
 
     var body: some View {
         VStack(spacing: 3) {
-            if board.pane == .keys && board.prefs.suggestions && !board.symbols { suggestions }
+            if board.pane == .keys && (board.prefs.suggestions || board.needsSwipeChoice) && !board.symbols {
+                suggestions
+            }
             HStack(spacing: 4) {
                 if board.pane == .keys && board.fa && board.prefs.layout.fullRows {
                     Button(board.language.id.uppercased()) { board.nextLanguage() }
@@ -56,7 +58,7 @@ struct Keys: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
                 }.accessibilityLabel(board.pane == .keys ? "بستن کیبورد" : "تایپ")
             }.font(.system(size: 17, weight: .medium)).frame(height: 34).padding(.horizontal, 4)
-            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+            content.frame(maxWidth: .infinity, maxHeight: .infinity).zIndex(1)
             if board.pane != .keys && board.globe {
                 HStack {
                     globe.frame(width: 48, height: 28)
@@ -145,10 +147,18 @@ struct Keys: View {
             if board.cursorMode {
                 Label("برای جابه‌جایی نشانگر انگشت را بکشید", systemImage: "arrow.left.and.right")
             } else if board.suggestions.isEmpty {
-                Button(board.notice.isEmpty ? board.language.name : board.notice) { board.nextLanguage() }
-                    .foregroundStyle(.secondary).frame(maxWidth: .infinity)
-                    .accessibilityLabel("زبان بعدی")
+                if board.notice.isEmpty {
+                    Button(board.language.name) { board.nextLanguage() }
+                        .foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                        .accessibilityLabel("زبان بعدی")
+                } else {
+                    Text(board.notice).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                }
             } else {
+                if board.needsSwipeChoice {
+                    Image(systemName: "hand.tap").foregroundStyle(accent)
+                        .accessibilityLabel("انتخاب واژه برای درج")
+                }
                 ForEach(board.suggestions, id: \.self) { item in
                     Button {
                         board.accept(item)
@@ -185,7 +195,7 @@ struct Keys: View {
                     Letters(board: board, regular: regular, control: control, accent: accent)
                         .frame(height: keyHeight * 3 + 10)
                 }
-                bottom.frame(height: keyHeight)
+                bottom(width: proxy.size.width).frame(height: keyHeight)
             }
         }
     }
@@ -198,8 +208,10 @@ struct Keys: View {
         RepeatDelete(action: board.erase).background(control, in: RoundedRectangle(cornerRadius: 7))
     }
 
-    private var bottom: some View {
-        HStack(spacing: 4) {
+    private func bottom(width: CGFloat) -> some View {
+        let compact = board.fa && board.prefs.layout.fullRows
+        let ratio: CGFloat = compact ? (board.globe ? 0.42 : 0.49) : (board.globe ? 0.28 : 0.33)
+        return HStack(spacing: 4) {
             key(board.symbols ? "ABC" : (rtl ? "۱۲۳" : "123"), special: true) {
                 board.symbols.toggle()
                 board.shifted = false
@@ -209,14 +221,13 @@ struct Keys: View {
             if board.fa && board.prefs.layout.fullRows {
                 key("gearshape.fill", icon: true, special: true) { board.open(.options) }.accessibilityLabel(
                     "تنظیمات و زبان‌ها")
-                key("face.smiling", icon: true, special: true) { board.open(.emoji) }.accessibilityLabel("ایموجی")
             } else {
                 key(board.language.id.uppercased(), special: true) { board.nextLanguage() }.accessibilityLabel(
                     "زبان بعدی")
                 key(rtl ? "،" : ",") { board.type(rtl ? "،" : ",") }
             }
             CursorSpace(board: board, regular: regular)
-                .frame(minWidth: board.fa && board.prefs.layout.fullRows ? 108 : 76)
+                .frame(width: max(72, width * ratio))
             if rtl { key("نیم", special: true) { board.type("\u{200c}") }.accessibilityLabel("نیم‌فاصله") }
             if !board.fa || !board.prefs.layout.fullRows { key(".") { board.type(".") } }
             key("return", icon: true, special: true, actionKey: true) { board.type("\n") }.accessibilityLabel("بازگشت")

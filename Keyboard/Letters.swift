@@ -7,7 +7,9 @@ struct Letters: View {
     let accent: Color
     @State private var trail: [CGPoint] = []
     @State private var pressed = ""
-    @State private var start = Date()
+    @State private var hold: Task<Void, Never>?
+    @State private var strip: AlternateStrip?
+    @State private var highlight: Int?
     @GestureState private var touching = false
 
     var body: some View {
@@ -26,26 +28,17 @@ struct Letters: View {
                             }.accessibilityLabel("تغییر نویسه‌ها").padding(.horizontal, 1.5)
                         }
                         ForEach(keys.indices, id: \.self) { index in
-                            let letter = String(keys[index])
-                            let alt = alternate(row, index, letter)
-                            Text(board.cursorMode ? "" : letter)
-                                .font(.system(size: min(22, height * 0.68)))
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .overlay(alignment: .topTrailing) {
-                                    if let alt, !board.cursorMode && height >= 31 {
-                                        Text(alt).font(.system(size: 9)).foregroundStyle(.secondary)
-                                            .padding(.trailing, 3).padding(.top, 1)
-                                    }
-                                }
-                                .background(
-                                    pressed == letter ? accent.opacity(0.38) : regular,
-                                    in: RoundedRectangle(cornerRadius: 6)
-                                )
-                                .shadow(color: .black.opacity(0.15), radius: 0, y: 1)
-                                .padding(.horizontal, 1.5).contentShape(Rectangle())
-                                .gesture(stroke(letter: letter, alt: alt, size: geo.size))
-                                .accessibilityLabel(letter).accessibilityAddTraits(.isButton)
-                                .accessibilityAction { board.type(letter) }
+                            let count = keys.count + (row == 2 ? (board.hasShift ? 2 : 1) : 0)
+                            let left = row == 2 && board.hasShift ? 1 : 0
+                            let width = geo.size.width / CGFloat(count)
+                            let center = CGPoint(
+                                x: (CGFloat(index + left) + 0.5) * width,
+                                y: CGFloat(row) * (height + 5) + height / 2)
+                            letterKey(
+                                String(keys[index]), row: row, index: index, center: center, size: geo.size,
+                                height: height
+                            )
+                            .frame(width: width)
                         }
                         if row == 2 {
                             RepeatDelete(action: board.erase)
@@ -57,7 +50,9 @@ struct Letters: View {
             }
             .coordinateSpace(name: "letterGrid")
             .overlay {
-                if trail.count > 1 {
+                if let strip {
+                    popover(strip, height: height)
+                } else if trail.count > 1 {
                     Path { p in p.addLines(trail) }
                         .stroke(
                             Color.blue.opacity(0.76),
@@ -66,57 +61,121 @@ struct Letters: View {
                         .allowsHitTesting(false)
                 }
             }
-            .onChange(of: touching) { _, active in
-                if !active {
-                    pressed = ""
-                    trail.removeAll(keepingCapacity: true)
+            .onChange(of: touching) { _, active in if !active { reset() } }
+            .onDisappear { reset() }
+        }
+    }
+
+    private func letterKey(_ letter: String, row: Int, index: Int, center: CGPoint, size: CGSize, height: CGFloat)
+        -> some View
+    {
+        let options = KeyAlternates.choices(
+            for: letter, row: row, index: index, language: board.language.id,
+            persianDigits: board.prefs.usePersianDigits)
+        return Text(board.cursorMode ? "" : letter)
+            .font(.system(size: min(22, height * 0.68)))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .topTrailing) {
+                if let hint = options.first, !board.cursorMode && height >= 31 {
+                    Text(hint).font(.system(size: 9)).foregroundStyle(.secondary)
+                        .padding(.trailing, 3).padding(.top, 1)
                 }
             }
-        }
+            .background(pressed == letter ? accent.opacity(0.38) : regular, in: RoundedRectangle(cornerRadius: 6))
+            .shadow(color: .black.opacity(0.15), radius: 0, y: 1)
+            .padding(.horizontal, 1.5).contentShape(Rectangle())
+            .gesture(stroke(letter: letter, options: options, center: center, size: size, height: height))
+            .accessibilityLabel(letter).accessibilityAddTraits(.isButton)
+            .accessibilityAction { board.type(letter) }
+            .accessibilityActions {
+                ForEach(options, id: \.self) { option in Button(option) { board.type(option) } }
+            }
     }
 
-    private func alternate(_ row: Int, _ index: Int, _ letter: String) -> String? {
-        if board.fa && letter == "ا" { return "آ" }
-        if board.fa && letter == "و" { return "ؤ" }
-        if board.fa && letter == "ی" { return "ئ" }
-        if board.fa && letter == "ز" { return "ژ" }
-        if row == 0 && index < 10 && (board.fa || board.language.id == "en") {
-            return String(Array(board.fa && board.prefs.usePersianDigits ? "۱۲۳۴۵۶۷۸۹۰" : "1234567890")[index])
+    private func popover(_ strip: AlternateStrip, height: CGFloat) -> some View {
+        let h: CGFloat = board.prefs.suggestions || board.needsSwipeChoice ? 41 : 29
+        return HStack(spacing: 0) {
+            ForEach(strip.labels.indices, id: \.self) { i in
+                Text(strip.labels[i])
+                    .font(.system(size: h * 0.63, weight: .medium))
+                    .foregroundStyle(highlight == i ? Color.white : Color.primary)
+                    .frame(width: strip.slot, height: h)
+                    .background(highlight == i ? Color.lagoon : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            }
         }
-        return nil
+        .padding(3).background(regular, in: RoundedRectangle(cornerRadius: 11))
+        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.primary.opacity(0.14)))
+        .shadow(color: .black.opacity(0.3), radius: 5, y: 2)
+        .position(x: strip.left + strip.width / 2, y: strip.center.y - height / 2 - h / 2 - 5)
+        .allowsHitTesting(false)
     }
 
-    private func stroke(letter: String, alt: String?, size: CGSize) -> some Gesture {
+    private func stroke(letter: String, options: [String], center: CGPoint, size: CGSize, height: CGFloat)
+        -> some Gesture
+    {
         DragGesture(minimumDistance: 0, coordinateSpace: .named("letterGrid"))
             .updating($touching) { _, isDown, _ in isDown = true }
             .onChanged { value in
                 if pressed.isEmpty {
                     pressed = letter
-                    start = value.time
                     trail = [value.startLocation]
+                    if !options.isEmpty {
+                        hold = Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 350_000_000)
+                            guard !Task.isCancelled, pressed == letter else { return }
+                            let picker = AlternateStrip(values: options, keyCenter: center, width: size.width)
+                            highlight = picker.defaultIndex
+                            strip = picker
+                            UISelectionFeedbackGenerator().selectionChanged()
+                        }
+                    }
                 }
-                guard board.canSwipe, let point = trail.last, Glide.distance(point, value.location) > 2 else { return }
+                guard pressed == letter else { return }
+                if let strip {
+                    let i = strip.selection(at: value.location, height: height)
+                    if i != highlight {
+                        highlight = i
+                        if i != nil { UISelectionFeedbackGenerator().selectionChanged() }
+                    }
+                    return
+                }
+                if Glide.distance(value.location, value.startLocation) > 11 { hold?.cancel() }
+                guard board.canSwipe, let point = trail.last, Glide.distance(point, value.location) > 1.8 else {
+                    return
+                }
                 if trail.count < 600 { trail.append(value.location) } else { trail[trail.count - 1] = value.location }
             }
             .onEnded { value in
-                defer {
-                    trail.removeAll(keepingCapacity: true)
-                    pressed = ""
+                defer { reset() }
+                if let strip {
+                    if let i = strip.selection(at: value.location, height: height) { board.type(strip.labels[i]) }
+                    return
                 }
                 let rect = CGRect(origin: .zero, size: size).insetBy(dx: -10, dy: -12)
                 guard rect.contains(value.location) else { return }
-                let points = trail + [value.location]
+                let points = trail.isEmpty ? [value.startLocation, value.location] : trail + [value.location]
                 if board.canSwipe,
-                    points.contains(where: { Glide.distance(value.startLocation, $0) > max(17, size.width / 22) })
+                    points.contains(where: {
+                        Glide.distance(value.startLocation, $0) > max(18, min(size.width / 20, height * 0.72))
+                    })
                 {
                     let path = points.map { point in
                         CGPoint(x: point.x * 11 / size.width, y: (point.y + 2.5) * 3 / (size.height + 5))
                     }
                     board.swipe(path)
                 } else if Glide.distance(value.startLocation, value.location) < 24 {
-                    board.type(value.time.timeIntervalSince(start) >= 0.43 ? (alt ?? letter) : letter)
+                    board.type(letter)
                 }
             }
+    }
+
+    private func reset() {
+        hold?.cancel()
+        hold = nil
+        pressed = ""
+        strip = nil
+        highlight = nil
+        trail.removeAll(keepingCapacity: true)
     }
 }
 
@@ -124,14 +183,32 @@ struct CursorSpace: View {
     @ObservedObject var board: Board
     let regular: Color
     @GestureState private var down = false
+    @State private var gesture = SpaceInteraction()
     @State private var motion = CursorMotion()
     @State private var anchor: CGFloat = 0
     @State private var timer: Task<Void, Never>?
 
+    private var title: String {
+        if board.cursorMode { return "↔" }
+        if gesture.offset != 0, board.prefs.languages.count > 1,
+            let next = board.language(at: gesture.offset)
+        {
+            return next.name
+        }
+        return board.fa ? "فاصله" : board.language.name
+    }
     var body: some View {
-        Text(board.cursorMode ? "↔" : board.fa ? "فاصله" : board.language.name)
-            .font(.subheadline).lineLimit(1).minimumScaleFactor(0.7)
+        Text(title).font(.subheadline).lineLimit(1).minimumScaleFactor(0.7)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay {
+                if !board.cursorMode && board.prefs.languages.count > 1 {
+                    HStack {
+                        Image(systemName: "chevron.left")
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                    }.font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary).padding(.horizontal, 7)
+                }
+            }
             .background(regular.opacity(down ? 0.65 : 1), in: RoundedRectangle(cornerRadius: 7))
             .contentShape(Rectangle())
             .gesture(
@@ -139,38 +216,53 @@ struct CursorSpace: View {
                     .updating($down) { _, value, _ in value = true }
                     .onChanged { value in
                         if timer == nil {
-                            motion = CursorMotion()
-                            anchor = 0
                             timer = Task { @MainActor in
-                                try? await Task.sleep(nanoseconds: 270_000_000)
-                                guard !Task.isCancelled else { return }
+                                try? await Task.sleep(nanoseconds: 300_000_000)
+                                guard !Task.isCancelled, gesture.mode == .tap else { return }
+                                gesture.hold()
                                 board.cursorMode = true
                                 UISelectionFeedbackGenerator().selectionChanged()
                             }
                         }
-                        if board.cursorMode {
-                            let steps = motion.steps(
-                                horizontal: value.translation.width - anchor, rtl: board.language.rtl)
-                            board.moveCursor(steps)
+                        let x = value.translation.width
+                        gesture.move(x: x, y: value.translation.height)
+                        if gesture.mode == .cursor {
+                            board.moveCursor(motion.steps(horizontal: x - anchor, rtl: board.language.rtl))
                         } else {
-                            anchor = value.translation.width
+                            anchor = x
                         }
                     }
-                    .onEnded { _ in
-                        if !board.cursorMode { board.type(" ") }
+                    .onEnded { value in
+                        gesture.move(x: value.translation.width, y: value.translation.height)
+                        switch gesture.mode {
+                        case .tap: board.type(" ")
+                        case .slide:
+                            if gesture.offset != 0, board.prefs.languages.count > 1,
+                                let next = board.language(at: gesture.offset)
+                            {
+                                board.use(next)
+                                UISelectionFeedbackGenerator().selectionChanged()
+                            }
+                        case .cursor: break
+                        }
                         reset()
                     }
             )
             .onChange(of: down) { _, active in if !active { reset() } }
             .onDisappear { reset() }
-            .accessibilityLabel("فاصله، برای جابه‌جایی نشانگر نگه دارید")
+            .accessibilityLabel("فاصله")
+            .accessibilityHint("برای تغییر زبان بکشید. برای جابه‌جایی نشانگر نگه دارید و بکشید.")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { board.type(" ") }
+            .accessibilityAction(named: "زبان بعدی") { board.nextLanguage() }
             .accessibilityAdjustableAction { direction in board.moveCursor(direction == .increment ? 1 : -1) }
     }
     private func reset() {
         timer?.cancel()
         timer = nil
         board.cursorMode = false
+        gesture = SpaceInteraction()
+        motion = CursorMotion()
+        anchor = 0
     }
 }

@@ -7,7 +7,7 @@ struct Actions: View {
         if let action = board.editAction, !board.source.isEmpty {
             EditPanel(
                 source: board.source, prefs: board.prefs, canConnect: board.full, persian: board.fa,
-                initial: action, apply: board.replace, close: { board.open(.keys) })
+                initial: action, inserting: board.insertingEdit, apply: board.replace, close: { board.open(.keys) })
         } else {
             ScrollView {
                 VStack(spacing: 10) {
@@ -28,7 +28,7 @@ struct Actions: View {
                     HStack(spacing: 4) {
                         ForEach(EditAction.allCases, id: \.self) { action in
                             Button {
-                                if board.source.isEmpty { board.captureSelection() }
+                                if !board.clipboardSource { board.captureSelection() }
                                 board.editAction = action
                             } label: {
                                 VStack(spacing: 6) {

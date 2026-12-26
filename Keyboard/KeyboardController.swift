@@ -67,8 +67,12 @@ final class Board: ObservableObject {
     @Published var launch: MicLaunch?
     @Published var editAction: EditAction?
     @Published var cursorMode = false
-    private var clipboardSource = false
+    private(set) var clipboardSource = false
+    private var anchor: EditAnchor?
+    var insertingEdit: Bool { clipboardSource && anchor?.selected.isEmpty == true }
     private var glided: (word: String, choices: [String], document: UUID)?
+    private var pendingSwipe: (anchor: EditAnchor, choices: [String])?
+    var needsSwipeChoice: Bool { pendingSwipe != nil }
     var fa: Bool { language.id == "fa" }
     var letterRows: [String] { fa ? prefs.layout.rows : language.rows }
     var hasShift: Bool { !fa || !prefs.layout.fullRows }
@@ -82,9 +86,6 @@ final class Board: ObservableObject {
     @Published var full = false
     @Published var globe = true
     private var undo: (original: String, new: String, document: UUID)?
-    private var selectedDocument: UUID?
-    private var beforeSelection: String?
-    private var afterSelection: String?
     private var lastDocument: UUID?
     private var lexicon = Lexicon(language: .persian)
     private var suggestedFor = ""
@@ -106,6 +107,7 @@ final class Board: ObservableObject {
         launch = nil
         editAction = nil
         glided = nil
+        pendingSwipe = nil
         cursorMode = false
         search?.cancel()
         pane = .keys
@@ -115,9 +117,7 @@ final class Board: ObservableObject {
         clips = []
         suggestions = []
         undo = nil
-        beforeSelection = nil
-        afterSelection = nil
-        selectedDocument = nil
+        anchor = nil
     }
 
     func reload() {
@@ -149,6 +149,9 @@ final class Board: ObservableObject {
 
     func use(_ language: Language, remember: Bool = true) {
         self.language = language
+        glided = nil
+        pendingSwipe = nil
+        notice = ""
         owner?.primaryLanguage = language.id
         if remember { UserDefaults.standard.set(language.id, forKey: "current") }
         shifted = false
@@ -174,11 +177,12 @@ final class Board: ObservableObject {
         refresh()
     }
 
+    func language(at offset: Int) -> Language? {
+        SpaceInteraction.language(in: prefs.languages, current: language, offset: offset)
+    }
+
     func nextLanguage() {
-        let options = prefs.languages
-        guard !options.isEmpty else { return }
-        let index = options.firstIndex(of: language) ?? -1
-        use(options[(index + 1) % options.count])
+        if let next = language(at: 1) { use(next) }
     }
 
     func refresh() {
@@ -186,8 +190,14 @@ final class Board: ObservableObject {
             reset()
             updateTraits()
         }
-        if pane == .edit && source.isEmpty { captureSelection() }
+        if pane == .edit && !clipboardSource && (editAction == nil || source.isEmpty) { captureSelection() }
         search?.cancel()
+        if let pendingSwipe, pane == .keys, canSwipe, let proxy,
+            pendingSwipe.anchor == editAnchor(proxy)
+        {
+            suggestions = pendingSwipe.choices
+            return
+        }
         if pane == .keys, prefs.suggestions, let glided, glided.document == proxy?.documentIdentifier,
             proxy?.selectedText?.isEmpty != false, proxy?.documentContextBeforeInput?.hasSuffix(glided.word) == true
         {
@@ -195,6 +205,7 @@ final class Board: ObservableObject {
             return
         }
         glided = nil
+        pendingSwipe = nil
         suggestions = []
         guard pane == .keys, prefs.suggestions, !restricted, !symbols,
             proxy?.selectedText?.isEmpty != false, let context = proxy?.documentContextBeforeInput
@@ -223,12 +234,32 @@ final class Board: ObservableObject {
 
     func swipe(_ path: [CGPoint]) {
         guard canSwipe, let proxy, proxy.selectedText?.isEmpty != false else { return }
-        let before = proxy.documentContextBeforeInput
-        let matches = lexicon.glide(path, grid: GlideGrid(rows: letterRows, hasShift: hasShift))
-        guard let best = matches.first else {
+        search?.cancel()
+        pendingSwipe = nil
+        glided = nil
+        undo = nil
+        suggestions = []
+        suggestedFor = ""
+        let original = editAnchor(proxy)
+        let previous = Writing.token(String((original.before ?? "").suffix(64)).trimmingCharacters(in: .whitespaces))
+        let prediction = lexicon.prediction(
+            path, grid: GlideGrid(rows: letterRows, hasShift: hasShift), previous: previous)
+        guard let best = prediction.choices.first else {
             notice = "واژه پیدا نشد"
             return
         }
+        guard prediction.confident else {
+            notice = ""
+            pendingSwipe = (original, prediction.choices)
+            suggestions = prediction.choices
+            return
+        }
+        insertSwipe(best, matches: prediction.choices, proxy: proxy)
+    }
+
+    private func insertSwipe(_ best: String, matches: [String], proxy: any UITextDocumentProxy) {
+        let before = proxy.documentContextBeforeInput
+        pendingSwipe = nil
         let prefix = before?.last.map { $0.isLetter || $0.isNumber } == true ? " " : ""
         let original = prefix + best
         let text = Writing.insertion(
@@ -244,6 +275,7 @@ final class Board: ObservableObject {
         guard let proxy, steps != 0 else { return }
         undo = nil
         glided = nil
+        pendingSwipe = nil
         let direction = steps < 0 ? -1 : 1
         let text = direction < 0 ? proxy.documentContextBeforeInput : proxy.documentContextAfterInput
         let length = abs(steps)
@@ -255,6 +287,7 @@ final class Board: ObservableObject {
     func type(_ key: String) {
         notice = ""
         glided = nil
+        pendingSwipe = nil
         guard let proxy else { return }
         undo = nil
         if key == " ", prefs.correction, !restricted, proxy.selectedText?.isEmpty != false,
@@ -278,6 +311,16 @@ final class Board: ObservableObject {
     }
 
     func accept(_ item: String) {
+        if let pendingSwipe {
+            guard let proxy, pendingSwipe.anchor == editAnchor(proxy), canSwipe,
+                pendingSwipe.choices.contains(item)
+            else {
+                refresh()
+                return
+            }
+            insertSwipe(item, matches: pendingSwipe.choices, proxy: proxy)
+            return
+        }
         guard let proxy, proxy.selectedText?.isEmpty != false, let before = proxy.documentContextBeforeInput else {
             return
         }
@@ -300,6 +343,11 @@ final class Board: ObservableObject {
     }
 
     func erase() {
+        if pendingSwipe != nil {
+            pendingSwipe = nil
+            refresh()
+            return
+        }
         guard let proxy else { return }
         if let undo, undo.document == proxy.documentIdentifier, proxy.selectedText?.isEmpty != false,
             proxy.documentContextBeforeInput?.hasSuffix(undo.new) == true
@@ -323,13 +371,16 @@ final class Board: ObservableObject {
         notice = ""
         source = ""
         undo = nil
-        beforeSelection = nil
-        afterSelection = nil
+        anchor = nil
         voice = ""
         clips = []
         pane = pane == item ? .keys : item
         switch pane {
         case .edit:
+            let saved = Store.settings
+            prefs.engines = saved.engines
+            prefs.currentEngine = saved.currentEngine
+            full = owner?.hasFullAccess ?? false
             captureSelection()
         case .voice:
             voice = Store.voice
@@ -345,9 +396,15 @@ final class Board: ObservableObject {
         refresh()
     }
 
+    private func editAnchor(_ proxy: any UITextDocumentProxy) -> EditAnchor {
+        EditAnchor(
+            document: proxy.documentIdentifier, selected: proxy.selectedText ?? "",
+            before: proxy.documentContextBeforeInput, after: proxy.documentContextAfterInput)
+    }
+
     func captureSelection(clipboard: Bool = false) {
         guard let proxy, proxy.isSecureTextEntry != true else { return }
-        let selection = proxy.selectedText ?? ""
+        let current = editAnchor(proxy)
         if clipboard {
             guard full, let value = UIPasteboard.general.string, !value.isEmpty, value.count <= 8000 else {
                 notice = "کپی و سپس دسترسی کامل کیبورد را بررسی کنید."
@@ -355,20 +412,16 @@ final class Board: ObservableObject {
             }
             source = value
         } else {
-            source = selection
+            if source != current.selected { source = current.selected }
         }
         clipboardSource = clipboard
-        selectedDocument = proxy.documentIdentifier
-        beforeSelection = proxy.documentContextBeforeInput
-        afterSelection = proxy.documentContextAfterInput
-        notice = ""
+        anchor = current
+        if !notice.isEmpty && !source.isEmpty { notice = "" }
     }
 
     func replace(_ result: String) -> Bool {
-        guard let proxy, proxy.documentIdentifier == selectedDocument, !source.isEmpty,
-            proxy.selectedText == source || (clipboardSource && proxy.selectedText?.isEmpty != false),
-            proxy.documentContextBeforeInput == beforeSelection,
-            proxy.documentContextAfterInput == afterSelection
+        guard let proxy, proxy.isSecureTextEntry != true, let anchor,
+            anchor.permits(editAnchor(proxy), source: source, clipboard: clipboardSource)
         else { return false }
         proxy.insertText(result)
         return true

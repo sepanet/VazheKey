@@ -37,7 +37,9 @@ enum EditAction: String, CaseIterable {
         let task: String
         switch self {
         case .tidy: task = "Normalize punctuation and spaces."
-        case .fix: task = "Correct grammar, spelling and punctuation. Preserve tone."
+        case .fix:
+            task =
+                "Correct grammar, spelling and punctuation. Preserve the author's tone. In Persian, fix misplaced spaces, use Persian ی and ک, Persian punctuation and correct نیم‌فاصله."
         case .formal: task = "Rewrite in a professional, polite tone."
         case .short: task = "Make this more concise."
         case .translate: task = "Translate to \(target)."
@@ -48,17 +50,24 @@ enum EditAction: String, CaseIterable {
 }
 
 enum EditError: LocalizedError {
-    case invalid, empty, unavailable, large
+    case invalid, empty, unavailable, large, unchanged, noEngine, malformed, truncated
     case status(Int)
     case access, key
     var errorDescription: String? {
         switch self {
         case .invalid: return "نشانی HTTPS کامل و شناسهٔ مدل را بررسی کنید."
-        case .empty: return "متنی دریافت نشد."
+        case .empty: return "متن خالی است."
+        case .noEngine: return "برای این ابزار یک موتور ویرایش انتخاب کنید."
+        case .unchanged: return "خروجی با متن اصلی یکسان بود. ابزار یا موتور را تغییر دهید."
+        case .malformed: return "پاسخ قابل استفاده نبود. نوع API و مدل متن را بررسی کنید."
+        case .truncated: return "پاسخ ناقص بود. بخش کوتاه‌تری را انتخاب کنید."
         case .unavailable: return "مدل محلی برای این دستگاه یا زبان آماده نیست. موتور دیگری انتخاب کنید."
         case .large: return "متن طولانی است. بخش کوتاه‌تری انتخاب کنید."
+        case .status(401), .status(403): return "کلید یا مجوز موتور ویرایش را بررسی کنید."
+        case .status(400), .status(404): return "مدل متن یا نشانی API پشتیبانی نمی‌شود. تنظیمات ویرایش را بررسی کنید."
+        case .status(429): return "سقف درخواست یا اعتبار حساب API را بررسی کنید."
         case .status(let code): return "پاسخ سرور \(code) بود. کلید، مدل و نشانی را بررسی کنید."
-        case .access: return "اتصال به سرور از کیبورد به دسترسی کامل نیاز دارد."
+        case .access: return "برای ویرایش آنلاین از کیبورد، Allow Full Access را روشن کنید."
         case .key: return "دسترسی به کلید ممکن نیست. تنظیمات Keychain را بررسی کنید."
         }
     }
@@ -90,19 +99,31 @@ enum Provider {
 
     static func parse(_ data: Data, kind: Engine.Kind) throws -> String {
         guard data.count <= 512_000 else { throw EditError.large }
-        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw EditError.malformed
+        }
         let result: String?
         if kind == .anthropic {
-            if object?["stop_reason"] as? String == "max_tokens" { throw EditError.large }
-            let blocks = object?["content"] as? [[String: Any]]
-            result = blocks?.compactMap { $0["text"] as? String }.joined()
+            if object["stop_reason"] as? String == "max_tokens" { throw EditError.truncated }
+            let blocks = object["content"] as? [[String: Any]]
+            result = blocks?.compactMap { ($0["type"] as? String ?? "text") == "text" ? $0["text"] as? String : nil }
+                .joined()
         } else {
-            let choices = object?["choices"] as? [[String: Any]]
-            if choices?.first?["finish_reason"] as? String == "length" { throw EditError.large }
+            let choices = object["choices"] as? [[String: Any]]
+            if let reason = choices?.first?["finish_reason"] as? String, ["length", "content_filter"].contains(reason) {
+                throw EditError.truncated
+            }
             let message = choices?.first?["message"] as? [String: Any]
-            result = message?["content"] as? String
+            if let parts = message?["content"] as? [[String: Any]] {
+                result = parts.compactMap { ($0["type"] as? String ?? "text") == "text" ? $0["text"] as? String : nil }
+                    .joined()
+            } else {
+                result = message?["content"] as? String
+            }
         }
-        guard let result, !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw EditError.empty }
+        guard let result, !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw EditError.malformed
+        }
         return result
     }
 }

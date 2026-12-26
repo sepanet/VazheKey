@@ -5,6 +5,7 @@ struct Setup: View {
     @State private var intro = false
     @State private var addingLanguage = false
     @State private var addingEngine = false
+    @State private var confirmOpenAI = false
     @State private var issue = ""
 
     var body: some View {
@@ -50,7 +51,7 @@ struct Setup: View {
                 Toggle("تایپ کشیدنی", isOn: Binding(get: { prefs.swipe }, set: { prefs.swipeEnabled = $0 }))
                 HelpTip(
                     "کشیدن، فاصله و حروف دیگر",
-                    "از حرف اول تا آخر کلمه بکشید و اگر لازم شد حدس دیگری را از بالای نوار ابزار انتخاب کنید. واژه‌نامهٔ کشیدنی برای فارسی و انگلیسی است. برای حرکت نشانگر، فاصله را نگه دارید و بکشید. با نگه داشتن «ا» حرف «آ» و با نگه داشتن ردیف بالا اعداد را بنویسید. اعراب و زبان‌ها در تنظیمات روی کیبوردند."
+                    "روی حروف یک واژه بکشید. اگر علامت دست را دیدید، یکی از گزینه‌های بالای نوار را لمس کنید یا حذف را بزنید تا لغو شود. واژه‌نامهٔ فارسی و انگلیسی آفلاین است. برای جابه‌جایی بین زبان‌ها روی فاصله به چپ یا راست بکشید. برای حرکت نشانگر ابتدا مکث کنید. روی «ا» نگه دارید، انگشتتان را به «آ» یا یکی از شکل‌های دیگر بکشید و رها کنید. روی ردیف بالا اعداد هم در دسترس‌اند."
                 )
                 Toggle("پیشنهاد واژه", isOn: $prefs.suggestions)
                 Toggle("اصلاح خودکار با فاصله", isOn: $prefs.correction)
@@ -102,6 +103,13 @@ struct Setup: View {
                             Text(engine.name)
                             Text(engine.destination?.host ?? "").font(.caption).foregroundStyle(.secondary)
                             Text(engine.model).font(.caption2)
+                            if engine.legacyOpenAI {
+                                Button("تغییر به " + Engine.suggestedChatModel) {
+                                    if let i = prefs.engines.firstIndex(where: { $0.id == engine.id }) {
+                                        prefs.engines[i].model = Engine.suggestedChatModel
+                                    }
+                                }.buttonStyle(.borderless).font(.caption)
+                            }
                         }
                         Spacer()
                         Button(role: .destructive) {
@@ -115,6 +123,11 @@ struct Setup: View {
                         }.buttonStyle(.borderless)
                     }
                 }
+                if prefs.speechServer?.openAI == true
+                    && !prefs.engines.contains(where: { $0.endpoint == Engine.openAIChat })
+                {
+                    Button("راه‌اندازی ویرایش با کلید گفتار OpenAI") { confirmOpenAI = true }
+                }
                 Button("افزودن موتور یا سرور اختصاصی") { addingEngine = true }
                 if !issue.isEmpty { Text(issue).foregroundStyle(.red) }
             } header: {
@@ -127,7 +140,7 @@ struct Setup: View {
             Section {
                 HelpTip(
                     "راهنمای ترجمه و ویرایش",
-                    "موتور متن و سرویس گفتار مستقل هستند. اگر فقط پاک‌سازی را می‌بینید، یک موتور متن اضافه کنید. در کیبورد روی AI بزنید، ترجمه و زبان مقصد را انتخاب کنید و پس از بررسی پیش‌نمایش، جایگزینی را بزنید."
+                    "برای بازنویسی و ترجمه یک موتور متن را پیش‌فرض کنید. اگر فقط گفتار OpenAI را تنظیم کرده‌اید، می‌توانید با تأیید خودتان کلید آن را برای ویرایش هم ذخیره کنید. در کیبورد متن را انتخاب کنید و AI و ابزار را بزنید. نام موتور و برای ترجمه زبان مقصد را بررسی کنید. «ارسال و اجرا» فقط به موتور نمایش‌داده‌شده وصل می‌شود. در پیش‌نمایش، «جایگزینی» یا «کپی نتیجه» را بزنید."
                 )
             }
             Section("مجوزها") {
@@ -145,9 +158,32 @@ struct Setup: View {
             }
         }
         .navigationTitle("تنظیمات")
+        .alert("استفاده از کلید گفتار برای ویرایش متن؟", isPresented: $confirmOpenAI) {
+            Button("افزودن و انتخاب موتور") { addOpenAIText() }
+            Button("لغو", role: .cancel) {}
+        } message: {
+            Text(
+                "یک نسخهٔ جداگانه از کلید OpenAI در Keychain ذخیره می‌شود. با زدن «ارسال و اجرا» متن و دستور به مدل \(Engine.suggestedChatModel) فرستاده می‌شود و هزینهٔ API دارد. کلید ویرایش را از همین بخش می‌توانید جداگانه پاک کنید."
+            )
+        }
         .fullScreenCover(isPresented: $intro) { Introduction { intro = false } }
         .sheet(isPresented: $addingLanguage) { NewLanguage(prefs: $prefs) }
         .sheet(isPresented: $addingEngine) { NewEngine(prefs: $prefs) }
+    }
+
+    private func addOpenAIText() {
+        guard let server = prefs.speechServer, server.openAI else { return }
+        do {
+            let key = try Vault.key(server.id)
+            guard !key.isEmpty else { throw EditError.key }
+            let engine = Engine(
+                id: UUID().uuidString, name: "OpenAI · متن", kind: .chat, endpoint: Engine.openAIChat,
+                model: Engine.suggestedChatModel)
+            try Vault.set(key, id: engine.id)
+            prefs.engines.append(engine)
+            prefs.currentEngine = engine.id
+            issue = ""
+        } catch { issue = error.localizedDescription }
     }
 }
 
@@ -233,7 +269,7 @@ private struct NewEngine: View {
     @State private var model = ""
     @State private var message = ""
     private let samples = [
-        ("OpenAI", "https://api.openai.com/v1/chat/completions"),
+        ("OpenAI", Engine.openAIChat),
         ("Gemini", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"),
         ("Anthropic", "https://api.anthropic.com/v1/messages"),
         ("Ollama", "https://ai.example.org/v1/chat/completions"),
@@ -250,7 +286,7 @@ private struct NewEngine: View {
                                 url = samples[i].1
                                 kind = i == 2 ? .anthropic : .chat
                                 key = ""
-                                model = i == 0 ? "gpt-4.1-mini" : ""
+                                model = i == 0 ? Engine.suggestedChatModel : ""
                             }
                         }
                     }
@@ -264,8 +300,9 @@ private struct NewEngine: View {
                     TextField("HTTPS endpoint", text: $url, axis: .vertical).keyboardType(.URL)
                     if url == samples[0].1 {
                         Menu("مدل‌های پیشنهادی OpenAI") {
-                            Button("GPT-4.1 mini") { model = "gpt-4.1-mini" }
-                            Button("GPT-4.1") { model = "gpt-4.1" }
+                            Button("GPT-6 Luna") { model = Engine.suggestedChatModel }
+                            Button("GPT-4.1 mini · قدیمی") { model = "gpt-4.1-mini" }
+                            Button("GPT-4.1 · قدیمی") { model = "gpt-4.1" }
                         }
                     }
                     TextField("Model ID", text: $model)

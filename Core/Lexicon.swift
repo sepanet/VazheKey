@@ -2,6 +2,7 @@ import Foundation
 
 struct Lexicon {
     private let entries: [Character: [String]]
+    private let favorites: Set<String>
     private let known: Set<String>
     private let protected: Set<String>
     private let language: Language
@@ -25,13 +26,14 @@ struct Lexicon {
         ]
         let conversational =
             language.id == "fa"
-            ? "من ما تو شما او بابا مامان خواهر برادر عشق خوبی سلامتی متشکرم خوبم خداحافظ مرسی ممنون دوستت دارم صبح بخیر خانه خونه میام می‌آیم پیام ممنونم میشه می‌شه اینجا اونجا می‌خواستم هستی حالت چطوره چطوری امشب اینو دارم می‌خوام الان گوشی عکس گفتار برنامه دیکته سلامتون خداقوت کجا فردا"
+            ? "من ما تو شما او بابا مامان خواهر برادر عشق خوبی سلامتی متشکرم خوبم خداحافظ مرسی ممنون دوستت دارم صبح بخیر خانه خونه میام می‌آیم پیام ممنونم می‌شه اینجا اونجا می‌خواستم هستی حالت چطوره چطوری امشب اینو دارم می‌خوام الان گوشی عکس گفتار برنامه دیکته سلامتون خداقوت کجا فردا می‌تونیم می‌تونی می‌خوای می‌خوایم می‌خواد نمی‌خوام نمی‌تونم می‌دونم می‌دونی نمی‌دونم می‌شه می‌گم می‌گی می‌کنیم می‌کنه می‌کنی می‌رسیم می‌رسه می‌رسم می‌رم می‌ریم می‌ری می‌خونم می‌بینمت می‌بینم میاد میای بیا بریم خب اوکی چرا حتماً چشم قربونت دستت درد نکنه چقدر خوشحالم دلم برات تنگ شده نیست نیستم برگشتم رفتم خودت لطفاً می‌فرستم بفرست زنگ جواب دارم داری ندارم داریم دیگه چیزی نگران نباش خسته نباشی منتظرم امروز می‌خوام بعد الان کی برای چه خبر شب بخواب کمک عزیزم عزیز خواهش قابلی نداره خیلی قشنگ باشه وای ببینم یادم بارون یه آره بله نه چون نمی‌شه نمی‌خواد بذار وقت بخیر فردات مبارک چکار چند دقیقه بعداً خوبه عالیه بنویس درست گفتی امتحان اینترنت آدرس ماشین کتاب مدرسه کار سینما تا شنبه یکشنبه دوشنبه سه‌شنبه چهارشنبه پنجشنبه جمعه"
             : ""
-        let source =
+        let common =
             custom
-            + ((seeds[language.id] ?? "") + "\n" + conversational + "\n" + dictionary).split(
-                whereSeparator: \.isWhitespace
-            ).map(String.init)
+            + ((seeds[language.id] ?? "") + " " + conversational)
+            .split(whereSeparator: \.isWhitespace).map(String.init)
+        favorites = Set(common)
+        let source = common + dictionary.split(whereSeparator: \.isWhitespace).map(String.init)
         let unique = source.filter { !$0.isEmpty && seen.insert($0).inserted }
         var buckets: [Character: [String]] = [:]
         for word in unique {
@@ -43,11 +45,21 @@ struct Lexicon {
     }
 
     func glide(_ path: [CGPoint], grid: GlideGrid) -> [String] {
-        guard let first = path.first else { return [] }
-        let starts = grid.positions.filter { Glide.distance($0.value, first) < 1.05 }
-            .sorted { Glide.distance($0.value, first) < Glide.distance($1.value, first) }
-        let words = starts.flatMap { entries[$0.key] ?? [] }
-        return Glide.match(path, grid: grid, candidates: words)
+        prediction(path, grid: grid, previous: "").choices
+    }
+
+    private static let continuations: [String: Set<String>] = [
+        "سلام": ["خوبی", "عزیزم", "چطوری", "وقت"], "وقت": ["بخیر"], "صبح": ["بخیر"], "شب": ["بخیر"],
+        "خیلی": ["خوب", "ممنون", "عالی", "زیاد"], "دوستت": ["دارم"], "دوست": ["دارم"],
+        "من": ["هم", "می‌خوام", "نمی‌دونم"], "خواهش": ["می‌کنم"], "چه": ["خبر", "ساعت", "کار"],
+        "خسته": ["نباشی", "نباشید"], "نگران": ["نباش"], "حالت": ["چطوره"], "حالتون": ["چطوره"],
+        "good": ["morning", "night"], "thank": ["you"], "see": ["you"], "how": ["are"],
+    ]
+
+    func prediction(_ path: [CGPoint], grid: GlideGrid, previous: String) -> GlidePrediction {
+        Glide.predict(
+            path, grid: grid, buckets: entries, favorites: favorites,
+            context: Self.continuations[previous.lowercased()] ?? [])
     }
 
     func correction(_ token: String) -> String? {
