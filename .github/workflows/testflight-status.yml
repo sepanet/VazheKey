@@ -1,0 +1,30 @@
+name: TestFlight status
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Build number from the upload job
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  status:
+    name: Read build status from Apple
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check processing and beta availability
+        env:
+          BUILD_NUMBER: ${{ inputs.build }}
+          APPLE_BUNDLE_ID: ${{ vars.APPLE_BUNDLE_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: node scripts/testflight-status.mjs

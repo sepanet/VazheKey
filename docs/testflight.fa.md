@@ -42,3 +42,7 @@
 - [راهنمای کلیدهای API اپل](https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api)
 - [گواهی‌های مدیریت‌شدهٔ اپل](https://developer.apple.com/help/account/certificates/cloud-managed-certificates/)
 - [راهنمای آپلود بیلد](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)
+
+## پیگیری نتیجهٔ پردازش
+
+پس از آپلود می‌توانید در [TestFlight status](https://github.com/sepanet/VazheKey/actions/workflows/testflight-status.yml) شاخهٔ main و شمارهٔ بیلد، مثلاً 4.1، را انتخاب کنید. نتیجهٔ پردازش اپل و وضعیت تست داخلی و خارجی در خلاصهٔ اجرا می‌آید. این گردش کار فقط اطلاعات بیلد را می‌خواند و بیلد تازه‌ای نمی‌فرستد.
