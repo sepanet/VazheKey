@@ -1,0 +1,237 @@
+import Foundation
+
+enum EditStep { case undo, redo }
+
+// Session-only history. The caller must validate the current document before
+// moving a change between stacks. A failed operation never consumes an entry.
+struct EditHistory<Entry> {
+    private var past = [Entry]()
+    private var future = [Entry]()
+    var canUndo: Bool { !past.isEmpty }
+    var canRedo: Bool { !future.isEmpty }
+    func next(_ step: EditStep) -> Entry? { step == .undo ? past.last : future.last }
+
+    mutating func record(_ entry: Entry) {
+        future.removeAll()
+        past.append(entry)
+        if past.count > 10 { past.removeFirst() }
+    }
+
+    mutating func commit(_ step: EditStep) {
+        if step == .undo {
+            if let entry = past.popLast() { future.append(entry) }
+        } else if let entry = future.popLast() {
+            past.append(entry)
+        }
+    }
+}
+
+enum FieldFailure: LocalizedError {
+    case changed, limited, protected, notApplied
+    var errorDescription: String? {
+        switch self {
+        case .changed: return "متن، انتخاب یا محل نوشتن تغییر کرد. دوباره امتحان کنید."
+        case .limited: return "این برنامه دسترسی کافی به متن نمی‌دهد. «انتخاب همه» را بزنید."
+        case .protected: return "ویرایش این فیلد در دسترس نیست."
+        case .notApplied: return "نتیجه در این فیلد قابل تأیید نیست. متن را بررسی کنید."
+        }
+    }
+}
+
+extension EditAnchor {
+    var left: String { before ?? "" }
+    var right: String { after ?? "" }
+
+    func matches(_ other: EditAnchor) -> Bool {
+        document == other.document && selected.utf8.elementsEqual(other.selected.utf8)
+            && left.utf8.elementsEqual(other.left.utf8) && right.utf8.elementsEqual(other.right.utf8)
+    }
+}
+
+struct FieldSource {
+    let origin: EditAnchor
+    let text: String
+    let trailingUnits: Int
+    var whole: Bool { origin.selected.isEmpty }
+}
+
+struct FieldChange {
+    let source: FieldSource
+    let result: String
+}
+
+// UITextDocumentProxy exposes a window on either side of the insertion point,
+// not a range spanning the field. Read only on a user action, with bounded,
+// verified cursor movements. The closures always refer to the current proxy.
+@MainActor
+struct FieldEditor {
+    let read: () -> EditAnchor?
+    let move: (Int) -> Void
+    let delete: () -> Void
+    let insert: (String) -> Void
+
+    private func current(_ id: UUID) throws -> EditAnchor {
+        guard let value = read() else { throw FieldFailure.protected }
+        guard value.document == id else { throw FieldFailure.changed }
+        return value
+    }
+
+    private func shifted(_ old: EditAnchor, by offset: Int) async throws -> EditAnchor {
+        guard offset != 0 else { return old }
+        guard try current(old.document).matches(old) else { throw FieldFailure.changed }
+        move(offset)
+        var new = try current(old.document)
+        // Some hosts update the proxy on the next run loop.
+        for _ in 0..<4 where old.matches(new) {
+            try? await Task.sleep(nanoseconds: 15_000_000)
+            new = try current(old.document)
+        }
+        guard new.selected.isEmpty, !old.matches(new) else { throw FieldFailure.limited }
+        return new
+    }
+
+    private func walk(_ start: EditAnchor, forward: Bool) async throws -> (String, EditAnchor) {
+        var cursor = start
+        var accumulated = ""
+        do {
+            for _ in 0..<160 {
+                try Task.checkCancellation()
+                let fragment = forward ? cursor.right : cursor.left
+                if fragment.isEmpty { return (accumulated, cursor) }
+                guard fragment.count + accumulated.count <= 8000 else { throw EditError.large }
+                guard !fragment.contains("\u{fffc}") else { throw FieldFailure.limited }
+                let next = try await shifted(cursor, by: (forward ? 1 : -1) * fragment.utf16.count)
+                let mirror = forward ? next.left : next.right
+                guard !mirror.isEmpty,
+                    forward
+                        ? (mirror.hasSuffix(fragment) || fragment.hasSuffix(mirror))
+                        : (mirror.hasPrefix(fragment) || fragment.hasPrefix(mirror))
+                else { throw FieldFailure.limited }
+                accumulated = forward ? accumulated + fragment : fragment + accumulated
+                cursor = next
+            }
+            throw FieldFailure.limited
+        } catch {
+            // Rewind only moves we verified, never an externally moved caret.
+            _ = try? await shifted(cursor, by: (forward ? -1 : 1) * accumulated.utf16.count)
+            throw error
+        }
+    }
+
+    // Reading starts at the user's caret and returns there before any network
+    // request. Re-read the full field before applying a delayed answer.
+    private func whole(_ start: EditAnchor, replacing expected: String? = nil) async throws -> FieldSource {
+        guard start.selected.isEmpty else { throw FieldFailure.changed }
+        let (right, end) = try await walk(start, forward: true)
+        let text: String
+        let first: EditAnchor
+        do {
+            (text, first) = try await walk(end, forward: false)
+        } catch {
+            _ = try? await shifted(end, by: -right.utf16.count)
+            throw error
+        }
+        guard text.hasSuffix(right), text.dropLast(right.count).hasSuffix(start.left),
+            text.utf16.count >= right.utf16.count
+        else { throw FieldFailure.limited }
+        let accepted = expected?.utf8.elementsEqual(text.utf8) == true && !Task.isCancelled
+        let offset = text.utf16.count - (accepted ? 0 : right.utf16.count)
+        let last = try await shifted(first, by: offset)
+        guard last.matches(accepted ? end : start) else { throw FieldFailure.changed }
+        try Task.checkCancellation()
+        if expected != nil && !accepted { throw FieldFailure.changed }
+        return FieldSource(origin: start, text: text, trailingUnits: right.utf16.count)
+    }
+
+    func capture() async throws -> FieldSource {
+        try Task.checkCancellation()
+        guard let start = read() else { throw FieldFailure.protected }
+        if !start.selected.isEmpty {
+            guard !start.selected.contains("\u{fffc}") else { throw FieldFailure.limited }
+            return FieldSource(origin: start, text: start.selected, trailingUnits: 0)
+        }
+        guard !start.left.isEmpty || !start.right.isEmpty else { throw EditError.empty }
+        return try await whole(start)
+    }
+
+    func apply(_ value: String, to source: FieldSource) async throws -> EditAnchor {
+        let start = source.origin
+        try Task.checkCancellation()
+        guard try current(start.document).matches(start) else { throw FieldFailure.changed }
+        guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            value.count <= 8000, !value.contains("\u{fffc}")
+        else { throw EditError.malformed }
+        if source.whole {
+            _ = try await whole(start, replacing: source.text)
+            try eraseSuffix(source.text, document: start.document)
+        }
+        // Inserting over an existing selection replaces just that range.
+        insert(value)
+        return try await verifiedInsertion(value, document: start.document)
+    }
+
+    func replay(_ change: FieldChange, step: EditStep, at expected: EditAnchor) async throws -> EditAnchor {
+        try Task.checkCancellation()
+        let original = change.source
+        let id = original.origin.document
+        let start = try current(id)
+        guard expected.matches(start), start.selected.isEmpty else { throw FieldFailure.changed }
+        let old = step == .undo ? change.result : original.text
+        let new = step == .undo ? original.text : change.result
+        if original.whole {
+            _ = try await whole(start, replacing: old)
+        } else {
+            // Validate the entire inserted span even if it exceeds the visible window.
+            var remaining = old[...]
+            var cursor = start
+            do {
+                for _ in 0..<160 {
+                    if remaining.isEmpty { break }
+                    try Task.checkCancellation()
+                    let piece = cursor.left.suffix(remaining.count)
+                    guard !piece.isEmpty, remaining.utf8.suffix(piece.utf8.count).elementsEqual(piece.utf8)
+                    else { throw FieldFailure.changed }
+                    cursor = try await shifted(cursor, by: -piece.utf16.count)
+                    remaining = remaining.dropLast(piece.count)
+                }
+                guard remaining.isEmpty, cursor.left == original.origin.left else { throw FieldFailure.changed }
+            } catch {
+                _ = try? await shifted(cursor, by: old.utf16.count - remaining.utf16.count)
+                throw error
+            }
+            guard try await shifted(cursor, by: old.utf16.count).matches(start) else { throw FieldFailure.changed }
+        }
+        try Task.checkCancellation()
+        try eraseSuffix(old, document: id)
+        insert(new)
+        let end = try await verifiedInsertion(new, document: id)
+        if original.whole && step == .undo && original.trailingUnits > 0 {
+            let restored = try await shifted(end, by: -original.trailingUnits)
+            guard restored.matches(original.origin) else { throw FieldFailure.notApplied }
+            return restored
+        }
+        return end
+    }
+
+    private func eraseSuffix(_ text: String, document: UUID) throws {
+        let end = try current(document)
+        guard end.selected.isEmpty, !end.left.isEmpty,
+            end.left.hasSuffix(text) || text.hasSuffix(end.left)
+        else { throw FieldFailure.changed }
+        // No suspension or user event is allowed between deletion and insertion.
+        for _ in text { delete() }
+    }
+
+    private func verifiedInsertion(_ value: String, document: UUID) async throws -> EditAnchor {
+        for attempt in 0...4 {
+            let end = try current(document)
+            if end.selected.isEmpty && !end.left.isEmpty
+                && (end.left.hasSuffix(value) || value.hasSuffix(end.left))
+            {
+                return end
+            }
+            if attempt < 4 { try? await Task.sleep(nanoseconds: 15_000_000) }
+        }
+        throw FieldFailure.notApplied
+    }
+}

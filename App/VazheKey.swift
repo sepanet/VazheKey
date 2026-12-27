@@ -74,7 +74,13 @@ private struct Workspace: View {
     @State private var text = ""
     @State private var selection: NSRange?
     @State private var forceRTL: Bool?
-    @State private var pending: Snapshot?
+    private enum Tool { case edit, translate }
+    private struct Change {
+        let before: String
+        let after: String
+    }
+    @State private var tool: Tool?
+    @State private var changes = EditHistory<Change>()
     @State private var translation: Snapshot?
     @State private var translating = false
     @State private var notification = ""
@@ -92,8 +98,32 @@ private struct Workspace: View {
     private func replace(_ item: Snapshot, with value: String) -> Bool {
         guard item.text == text else { return false }
         selection = nil
-        text = item.text.replacingCharacters(in: item.range, with: value)
+        let output = item.text.replacingCharacters(in: item.range, with: value)
+        if changes.next(.undo)?.after != text { changes = EditHistory() }
+        changes.record(Change(before: text, after: output))
+        text = output
+        notification = ""
         return true
+    }
+
+    private func edit(_ request: EditingPlan) async throws {
+        let origin = snapshot
+        let mode = tool
+        let output = try await request.process(
+            origin.source, allowed: true, persian: Writing.rtl(origin.source, fallback: true) && voice.language == "fa")
+        try Task.checkCancellation()
+        guard mode == tool, text == origin.text, snapshot.range == origin.range,
+            replace(origin, with: output)
+        else { throw FieldFailure.changed }
+    }
+
+    private func replay(_ step: EditStep) async throws {
+        guard let change = changes.next(step), text == (step == .undo ? change.after : change.before)
+        else { throw FieldFailure.changed }
+        selection = nil
+        text = step == .undo ? change.before : change.after
+        changes.commit(step)
+        notification = ""
     }
 
     var body: some View {
@@ -142,14 +172,6 @@ private struct Workspace: View {
             }
         }
         .sheet(isPresented: $showGuide) { NavigationStack { Guide() } }
-        .sheet(item: $pending) { item in
-            EditPanel(
-                source: item.source, prefs: prefs, canConnect: true,
-                persian: Writing.rtl(item.source, fallback: true) && voice.language == "fa",
-                apply: { replace(item, with: $0) }, close: { pending = nil }
-            )
-            .presentationDetents([.medium, .large])
-        }
         .translationPresentation(isPresented: $translating, text: translation?.source ?? "") { value in
             if let translation, !replace(translation, with: value) { notification = "متن تغییر کرده است." }
         }
@@ -184,10 +206,15 @@ private struct Workspace: View {
                 }
             HStack {
                 Button {
-                    pending = snapshot
+                    tool = tool == .edit ? nil : .edit
                     focused = false
                 } label: {
-                    Label("ویرایش", systemImage: "sparkles")
+                    Label("AI", systemImage: "sparkles")
+                }
+                Spacer()
+                Button("ترجمه") {
+                    tool = tool == .translate ? nil : .translate
+                    focused = false
                 }
                 Spacer()
                 Button("ترجمهٔ اپل") {
@@ -205,6 +232,15 @@ private struct Workspace: View {
                     Label("کپی", systemImage: "doc.on.doc")
                 }
             }.font(.subheadline).disabled(text.isEmpty)
+            if let mode = tool {
+                WritingTools(
+                    translating: mode == .translate, prefs: prefs, sample: snapshot.source,
+                    selected: !snapshot.range.isEmpty && (selection?.length ?? 0) > 0,
+                    canConnect: true, canUndo: changes.next(.undo)?.after == text,
+                    canRedo: changes.next(.redo)?.before == text,
+                    run: edit, history: replay
+                ).frame(height: 228)
+            }
             Button {
                 let value = snapshot.source
                 if Store.write(value, "voice") {
@@ -219,7 +255,7 @@ private struct Workspace: View {
             .buttonStyle(.borderedProminent).disabled(text.isEmpty)
             HelpTip(
                 "راهنمای ویرایشگر",
-                "متن را انتخاب کنید تا فقط همان قسمت تغییر کند. دکمهٔ چینش، جهت نوشتن را به‌صورت خودکار، فارسی یا لاتین تنظیم می‌کند. با «ارسال به کیبورد» می‌توانید نوشته را از پنل میکروفون در هر برنامه درج کنید."
+                "ابزار AI یا ترجمه را باز کنید. با لمس ابزار، متن انتخابی یا کل نوشته مستقیماً تغییر می‌کند. با دو پیکان تغییر را برگردانید یا دوباره اعمال کنید. دکمهٔ چینش، جهت نوشتن را به‌صورت خودکار، فارسی یا لاتین تنظیم می‌کند. با «ارسال به کیبورد» می‌توانید نوشته را از پنل میکروفون در هر برنامه درج کنید."
             )
             Text(notification.isEmpty ? "اگر چیزی انتخاب نکنید، عملیات روی تمام متن انجام می‌شود." : notification)
                 .font(.caption).foregroundStyle(.secondary)

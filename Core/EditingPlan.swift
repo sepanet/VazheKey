@@ -16,6 +16,7 @@ struct EditingPlan: Equatable {
     var action: EditAction
     var choice: Engine?
     var target: String
+    var translation = TranslationOptions()
     init(source: String, preferred: Engine, action: EditAction?) {
         self.action = action ?? .fix
         choice = preferred.kind == .rules ? nil : preferred
@@ -36,7 +37,7 @@ struct EditingPlan: Equatable {
         guard let engine else { throw EditError.noEngine }
         try Task.checkCancellation()
         let text: String
-        let prompt = action.instruction(target: target)
+        let prompt = action.instruction(target: target, options: translation)
         switch engine.kind {
         case .rules:
             guard action == .tidy else { throw EditError.noEngine }
@@ -49,6 +50,7 @@ struct EditingPlan: Equatable {
         }
         try Task.checkCancellation()
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw EditError.empty }
+        guard text.count <= 8000, text.utf8.count <= 48000 else { throw EditError.large }
         guard source != text else { throw EditError.unchanged }
         return text
     }

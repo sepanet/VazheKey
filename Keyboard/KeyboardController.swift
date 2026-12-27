@@ -9,9 +9,13 @@ final class KeyboardController: UIInputViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         board.owner = self
+        // Let iOS draw the same material behind the extension and the system globe.
+        view.backgroundColor = .clear
+        view.isOpaque = false
         let host = UIHostingController(rootView: Keys(board: board))
         addChild(host)
         host.view.backgroundColor = .clear
+        host.view.isOpaque = false
         host.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(host.view)
         NSLayoutConstraint.activate([
@@ -50,7 +54,7 @@ final class KeyboardController: UIInputViewController {
 
 @MainActor
 final class Board: ObservableObject {
-    enum Pane { case keys, emoji, clips, edit, voice, options }
+    enum Pane { case keys, emoji, clips, edit, translation, voice, options }
     weak var owner: KeyboardController?
     var proxy: (any UITextDocumentProxy)? { owner?.textDocumentProxy }
     @Published var bar = KeyboardBar()
@@ -66,12 +70,10 @@ final class Board: ObservableObject {
     @Published var mic: MicStatus?
     @Published var pendingMic = false
     @Published var launch: MicLaunch?
-    @Published var editAction: EditAction?
-    @Published var editSession = UUID()
+    @Published var focus: EditAnchor?
+    @Published var edits = EditHistory<FieldChange>()
+    @Published var editPosition: EditAnchor?
     @Published var cursorMode = false
-    private(set) var clipboardSource = false
-    private var anchor: EditAnchor?
-    var insertingEdit: Bool { clipboardSource && anchor?.selected.isEmpty == true }
     private var glided: (word: String, choices: [String], document: UUID)?
     private var pendingSwipe: (anchor: EditAnchor, choices: [String])?
     var needsSwipeChoice: Bool { pendingSwipe != nil }
@@ -84,7 +86,6 @@ final class Board: ObservableObject {
     }
     private var sentAt = Date.distantPast
     private var lastPulse = Date.distantPast
-    @Published var source = ""
     @Published var full = false
     @Published var globe = true
     private var undo: (original: String, new: String, document: UUID)?
@@ -112,19 +113,19 @@ final class Board: ObservableObject {
         undoneAt = nil
         leaveMic()
         launch = nil
-        editAction = nil
+        edits = EditHistory()
+        editPosition = nil
+        focus = nil
         glided = nil
         pendingSwipe = nil
         cursorMode = false
         search?.cancel()
         pane = .keys
-        source = ""
         voice = ""
         notice = ""
         clips = []
         suggestions = []
         undo = nil
-        anchor = nil
     }
 
     func reload() {
@@ -204,7 +205,10 @@ final class Board: ObservableObject {
         }
         let selected = proxy?.isSecureTextEntry != true && proxy?.selectedText?.isEmpty == false
         bar.selection(selected)
-        if pane == .edit && !clipboardSource && (editAction == nil || source.isEmpty) { captureSelection() }
+        if pane == .edit || pane == .translation {
+            let item = fieldEditor.read()
+            if focus != item { focus = item }
+        }
         search?.cancel()
         nextAt = nil
         if let pendingSwipe, pane == .keys, canSwipe, let proxy,
@@ -401,35 +405,24 @@ final class Board: ObservableObject {
         refresh()
     }
 
-    func translate() {
-        if pane != .edit { open(.edit) }
-        editSession = UUID()
-        if !clipboardSource { captureSelection() }
-        editAction = .translate
-    }
-
     func open(_ item: Pane) {
         bar.resume()
         if pane == .voice {
             cancelLaunch()
             leaveMic()
         }
-        editAction = nil
-        clipboardSource = false
+        focus = nil
         notice = ""
-        source = ""
         undo = nil
-        anchor = nil
         voice = ""
         clips = []
         pane = pane == item ? .keys : item
         switch pane {
-        case .edit:
+        case .edit, .translation:
             let saved = Store.settings
             prefs.engines = saved.engines
             prefs.currentEngine = saved.currentEngine
             full = owner?.hasFullAccess ?? false
-            captureSelection()
         case .voice:
             voice = Store.voice
             mic = Store.mic
@@ -446,35 +439,10 @@ final class Board: ObservableObject {
         refresh()
     }
 
-    private func editAnchor(_ proxy: any UITextDocumentProxy) -> EditAnchor {
+    func editAnchor(_ proxy: any UITextDocumentProxy) -> EditAnchor {
         EditAnchor(
             document: proxy.documentIdentifier, selected: proxy.selectedText ?? "",
             before: proxy.documentContextBeforeInput, after: proxy.documentContextAfterInput)
-    }
-
-    func captureSelection(clipboard: Bool = false) {
-        guard let proxy, proxy.isSecureTextEntry != true else { return }
-        let current = editAnchor(proxy)
-        if clipboard {
-            guard full, let value = UIPasteboard.general.string, !value.isEmpty, value.count <= 8000 else {
-                notice = "کپی و سپس دسترسی کامل کیبورد را بررسی کنید."
-                return
-            }
-            source = value
-        } else {
-            if source != current.selected { source = current.selected }
-        }
-        clipboardSource = clipboard
-        anchor = current
-        if !notice.isEmpty && !source.isEmpty { notice = "" }
-    }
-
-    func replace(_ result: String) -> Bool {
-        guard let proxy, proxy.isSecureTextEntry != true, let anchor,
-            anchor.permits(editAnchor(proxy), source: source, clipboard: clipboardSource)
-        else { return false }
-        proxy.insertText(result)
-        return true
     }
 
     func save(_ items: [Clip]) {

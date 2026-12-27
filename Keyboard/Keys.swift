@@ -8,7 +8,8 @@ struct Keys: View {
     private var midnight: Bool { theme == .midnight }
     private var surface: Color {
         if midnight { return .night }
-        return dark ? Color(white: 0.075) : Color(red: 0.90, green: 0.93, blue: 0.95)
+        if theme == .automatic || (scheme == .dark) == dark { return .clear }
+        return dark ? Color(white: 0.125) : Color(red: 0.886, green: 0.89, blue: 0.91)
     }
     private var accent: Color { dark ? .mintKey : .lagoon }
     private var regular: Color {
@@ -17,7 +18,7 @@ struct Keys: View {
     private var control: Color {
         midnight
             ? Color(red: 0.09, green: 0.17, blue: 0.24)
-            : dark ? Color(white: 0.18) : Color(red: 0.79, green: 0.83, blue: 0.86)
+            : dark ? Color(white: 0.18) : Color(red: 0.715, green: 0.733, blue: 0.773)
     }
     private var rtl: Bool { board.language.rtl }
 
@@ -48,11 +49,9 @@ struct Keys: View {
         let tools = board.pane != .keys || board.bar.tools
         return HStack(spacing: 4) {
             if tools {
-                Button(action: board.translate) {
-                    Image(systemName: UIImage(systemName: "translate") == nil ? "character.bubble" : "translate")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .contentShape(Rectangle())
-                }.accessibilityLabel("ترجمهٔ متن")
+                tool(
+                    .translation, UIImage(systemName: "translate") == nil ? "character.bubble" : "translate",
+                    "ترجمهٔ متن")
                 tool(.clips, "doc.on.clipboard", "کلیپ‌بورد")
                 Button {
                     board.open(.edit)
@@ -61,8 +60,9 @@ struct Keys: View {
                         Image(systemName: "sparkles")
                         Text("AI").fontWeight(.bold)
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Color.lagoon, in: Capsule()).foregroundStyle(.white)
-                }.accessibilityLabel("ویرایش متن انتخابی")
+                        .background(board.pane == .translation ? Color.clear : Color.lagoon, in: Capsule())
+                        .foregroundStyle(board.pane == .translation ? Color.primary : Color.white)
+                }.accessibilityLabel("ویرایش متن با هوش مصنوعی")
                 tool(.voice, "mic.fill", "دیکته و درج متن گفتار")
                     .overlay(alignment: .topTrailing) {
                         if board.prefs.speechServer?.live == true {
@@ -112,7 +112,7 @@ struct Keys: View {
     @ViewBuilder private func content(_ metrics: KeyboardMetrics) -> some View {
         switch board.pane {
         case .keys: typing(metrics)
-        case .edit: Actions(board: board)
+        case .edit, .translation: Actions(board: board)
         case .clips:
             ShelfView(
                 items: board.clips, notice: board.notice, canRead: board.full && board.proxy?.isSecureTextEntry != true,
