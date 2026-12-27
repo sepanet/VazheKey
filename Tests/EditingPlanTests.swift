@@ -8,9 +8,10 @@ final class EditingPlanTests: XCTestCase {
 
     func testPersianTranslationOnlyCallsSelectedEngineOnce() async throws {
         var calls = 0
-        let request = EditingPlan(source: "سلام", preferred: chat, action: .translate)
-        XCTAssertEqual(request.target, Language.english.name)
-        XCTAssertEqual(EditingPlan(source: "Hi", preferred: chat, action: .translate).target, Language.persian.name)
+        var request = EditingPlan(source: "سلام", preferred: chat, action: .apply)
+        XCTAssertTrue(request.target.isEmpty)
+        request.target = "English"
+        XCTAssertEqual(EditingPlan(source: "Hi", preferred: chat, action: .apply).target, "")
         let result = try await request.execute(
             source: "سلام", canConnect: true, persian: true,
             onDevice: { _, _ in
@@ -21,7 +22,7 @@ final class EditingPlanTests: XCTestCase {
                 calls += 1
                 XCTAssertEqual(engine, self.chat)
                 XCTAssertEqual(text, "سلام")
-                XCTAssertTrue(prompt.contains("Translate to English."))
+                XCTAssertTrue(prompt.contains("translate the meaning into English."))
                 return "Hello"
             })
         XCTAssertEqual(result, "Hello")
@@ -29,7 +30,7 @@ final class EditingPlanTests: XCTestCase {
     }
 
     func testDefaultRulesCannotSilentlyReplaceAI() async throws {
-        for action: EditAction? in [nil, .fix, .formal, .short, .translate] {
+        for action: EditAction? in [nil, .fix, .formal, .short, .apply] {
             let plan = EditingPlan(source: "سلام", preferred: .rules, action: action)
             XCTAssertNil(plan.engine)
             do {

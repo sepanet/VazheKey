@@ -100,3 +100,25 @@ struct HelpTip: View {
         .environment(\.layoutDirection, .rightToLeft)
     }
 }
+
+// Keep language and style independent of the app settings screen. The
+// extension's local copy also works when App Group writes are unavailable.
+extension Store {
+    static var writing: WritingPreferences {
+        let shared = read("writing-options", fallback: WritingPreferences())
+        guard let data = UserDefaults.standard.data(forKey: "writing-options"),
+            let local = try? JSONDecoder().decode(WritingPreferences.self, from: data),
+            local.saved > shared.saved
+        else { return shared }
+        return local
+    }
+
+    static func remember(_ preferences: WritingPreferences, share: Bool) {
+        var next = preferences
+        next.saved = Date()
+        if let data = try? JSONEncoder().encode(next) {
+            UserDefaults.standard.set(data, forKey: "writing-options")
+        }
+        if share { write(next, "writing-options") }
+    }
+}

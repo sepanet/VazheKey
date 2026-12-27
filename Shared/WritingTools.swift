@@ -1,103 +1,120 @@
 import SwiftUI
 
 struct WritingTools: View {
-    private enum PickerKind { case language, register, tone, length, engine }
+    private enum PickerKind { case language, style, register, tone, length, engine }
 
-    let translating: Bool
     let prefs: Preferences
     let sample: String
     let selected: Bool
     let canConnect: Bool
     let canUndo: Bool
     let canRedo: Bool
+    let clipboard: () -> Void
+    let clearHistory: () throws -> Void
     let run: (EditingPlan) async throws -> Void
     let history: (EditStep) async throws -> Void
 
-    @State private var choice: Engine?
-    @State private var target: String?
-    @State private var options = TranslationOptions()
+    @State private var settings = WritingPreferences()
     @State private var picker: PickerKind?
     @State private var notice = ""
     @State private var busy = ""
     @State private var work: Task<Void, Never>?
+    @State private var confirmingClear = false
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.scenePhase) private var phase
 
     private var accent: Color { scheme == .dark ? .mintKey : .lagoon }
-    private var engine: Engine? { choice ?? (prefs.engine.kind == .rules ? nil : prefs.engine) }
-    private var language: String {
-        target ?? (Writing.rtl(sample, fallback: true) ? Language.english.name : Language.persian.name)
+    private var engine: Engine? {
+        if let id = settings.engineID, settings.defaultID == prefs.currentEngine {
+            return (prefs.engines + [Engine.apple]).first { $0.id == id }
+        }
+        return prefs.engine.kind == .rules ? nil : prefs.engine
+    }
+    private var languages: [OutputLanguage] { OutputLanguage.catalog(prefs.languages) }
+    private var language: OutputLanguage {
+        languages.first { $0.id == settings.language } ?? .original
     }
     private var engineName: String {
         guard let engine else { return "انتخاب موتور" }
         return engine.remote ? (engine.destination?.host ?? engine.name) : engine.name
     }
-    private var scope: String { sample.isEmpty ? "متن خالی" : selected ? "بخش انتخابی" : "کل متن" }
 
     var body: some View {
         VStack(spacing: 4) {
-            header
-            if let picker {
+            if picker == .language {
+                LanguageBrowser(settings: $settings, catalog: languages) { picker = nil }
+            } else if let picker {
                 selector(picker)
             } else {
+                header
                 if !notice.isEmpty {
-                    Text(notice).font(.caption).foregroundStyle(.red)
-                        .lineLimit(3).minimumScaleFactor(0.82)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button {
+                        notice = ""
+                    } label: {
+                        Text(notice).font(.caption).foregroundStyle(.red)
+                            .lineLimit(3).minimumScaleFactor(0.82)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 ScrollView {
-                    if translating { translationOptions } else { actions }
+                    VStack(spacing: 5) {
+                        controls
+                        actions
+                    }
                 }.scrollBounceBehavior(.basedOnSize)
                     .disabled(work != nil).opacity(work == nil ? 1 : 0.55)
             }
         }
-        .padding(.horizontal, 6).padding(.bottom, 3)
+        .padding(.horizontal, 4).padding(.bottom, 2)
         .font(.subheadline)
         .buttonStyle(.plain)
         .tint(accent)
         .environment(\.layoutDirection, .rightToLeft)
-        .onChange(of: translating) { _, _ in
-            cancel()
-            picker = nil
-            notice = ""
+        .onAppear { settings = Store.writing }
+        .onChange(of: phase) { _, value in
+            if value == .active { settings = Store.writing }
+            if value == .background { cancel() }
+        }
+        .onChange(of: settings) { _, value in
+            if value != Store.writing { Store.remember(value, share: canConnect) }
         }
         .onDisappear { cancel() }
     }
 
-    private var header: some View {
-        HStack(spacing: 6) {
-            if picker != nil {
-                Button {
-                    picker = nil
-                } label: {
-                    Label("برگشت", systemImage: "chevron.forward").font(.subheadline.bold()).foregroundStyle(accent)
-                }
-                Spacer()
-            } else if work != nil {
+    @ViewBuilder private var header: some View {
+        if work != nil {
+            HStack {
                 ProgressView().controlSize(.small)
                 Text(busy).font(.caption)
                 Spacer()
                 Button("لغو", action: cancel).foregroundStyle(accent)
-            } else {
-                Text(scope).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.75)
-                    .foregroundStyle(.secondary).fixedSize(horizontal: true, vertical: false)
+            }.frame(height: 44)
+        } else {
+            HStack(spacing: 5) {
                 Button {
                     picker = .engine
                     notice = ""
                 } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: engine?.remote == true ? "cloud" : "cpu")
-                        Text(engineName).lineLimit(1).minimumScaleFactor(0.75)
-                        Image(systemName: "chevron.down").font(.caption2)
-                    }.font(.caption).foregroundStyle(accent).padding(.horizontal, 8)
-                        .frame(minHeight: 30).background(accent.opacity(0.1), in: Capsule())
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(selected ? "بخش انتخابی" : "کل متن").font(.caption.bold())
+                        HStack(spacing: 4) {
+                            Image(systemName: engine?.remote == true ? "cloud" : "cpu")
+                            Text(engineName)
+                            Image(systemName: "chevron.down").font(.system(size: 9))
+                        }.font(.caption2).foregroundStyle(accent).lineLimit(1).minimumScaleFactor(0.7)
+                    }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                 }.accessibilityLabel("انتخاب موتور، \(engineName)")
-                Spacer(minLength: 0)
-                HStack(spacing: 2) {
+                Button(action: clipboard) {
+                    Image(systemName: "doc.on.clipboard").font(.system(size: 19, weight: .medium))
+                        .frame(width: 44, height: 44)
+                        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+                }.accessibilityLabel("کلیپ‌بورد")
+                HStack(spacing: 5) {
                     historyButton(.undo, available: canUndo)
                     historyButton(.redo, available: canRedo)
                 }.environment(\.layoutDirection, .leftToRight)
             }
-        }.frame(height: 36)
+        }
     }
 
     private func historyButton(_ step: EditStep, available: Bool) -> some View {
@@ -105,133 +122,170 @@ struct WritingTools: View {
             launch(step == .undo ? "در حال بازگردانی…" : "در حال انجام دوباره…") { try await history(step) }
         } label: {
             Image(systemName: step == .undo ? "arrow.uturn.left" : "arrow.uturn.right")
-                .font(.system(size: 16, weight: .semibold)).foregroundStyle(available ? accent : .secondary)
-                .frame(width: 40, height: 36).contentShape(Rectangle())
-        }.disabled(!available).opacity(available ? 1 : 0.42)
+                .font(.system(size: 20, weight: .semibold)).foregroundStyle(available ? accent : Color.secondary)
+                .frame(width: 54, height: 44)
+                .background(
+                    available ? accent.opacity(0.16) : Color.primary.opacity(0.05),
+                    in: RoundedRectangle(cornerRadius: 12))
+        }.disabled(!available).opacity(available ? 1 : 0.48)
             .accessibilityLabel(step == .undo ? "برگرداندن ویرایش" : "انجام دوباره")
     }
 
+    private var controls: some View {
+        HStack(spacing: 5) {
+            Button {
+                notice = ""
+                picker = .language
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "globe").foregroundStyle(accent)
+                    Text(language.name).font(.subheadline.weight(.medium))
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.down").font(.caption2)
+                }.padding(.horizontal, 9).frame(minHeight: 36)
+                    .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+            }.accessibilityLabel("زبان، \(language.name)")
+            Button {
+                notice = ""
+                confirmingClear = false
+                picker = .style
+            } label: {
+                Label("سبک", systemImage: "slider.horizontal.3")
+                    .font(.caption.bold()).frame(width: 68, height: 36)
+                    .foregroundStyle(settings.style == TranslationOptions() ? Color.primary : accent)
+                    .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+            }
+            Button {
+                perform(.apply)
+            } label: {
+                Text("اعمال").font(.subheadline.bold()).frame(width: 66, height: 36)
+                    .foregroundStyle(.white).background(Color.lagoon, in: RoundedRectangle(cornerRadius: 10))
+            }
+        }.lineLimit(1).minimumScaleFactor(0.7)
+    }
+
     private var actions: some View {
-        VStack(spacing: 5) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 5), spacing: 6) {
+        VStack(spacing: 4) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 5), spacing: 5) {
                 ForEach(EditAction.writingTools, id: \.self) { action in
                     Button {
                         perform(action)
                     } label: {
-                        VStack(spacing: 5) {
-                            Image(systemName: action.icon).font(.system(size: 18, weight: .medium))
+                        VStack(spacing: 3) {
+                            Image(systemName: action.icon).font(.system(size: 17, weight: .medium))
                                 .foregroundStyle(accent)
-                            Text(action.rawValue).font(.caption.weight(.medium))
-                                .lineLimit(1).minimumScaleFactor(0.66)
+                            Text(action.rawValue).font(.caption).lineLimit(1).minimumScaleFactor(0.66)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 55)
-                        .background(Color.primary.opacity(0.075), in: RoundedRectangle(cornerRadius: 11))
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(Color.primary.opacity(0.075), in: RoundedRectangle(cornerRadius: 10))
                     }
                 }
             }
             Text(actionHint).font(.caption2).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 2)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     private var actionHint: String {
-        guard !sample.isEmpty else { return "متنی بنویسید یا از کلیپ‌بورد در نوشته درج کنید." }
         guard let engine else { return "پاک‌سازی روی گوشی انجام می‌شود. برای ابزارهای دیگر موتور انتخاب کنید." }
-        if engine.remote { return "با لمس ابزار، \(scope) به \(engine.name) ارسال می‌شود. پاک‌سازی آفلاین است." }
+        if engine.remote { return "اجرای ابزار، متن را به \(engine.name) می‌فرستد. پاک‌سازی آفلاین است." }
         return "ویرایش روی همین دستگاه انجام می‌شود."
     }
 
-    private var translationOptions: some View {
-        VStack(spacing: 5) {
-            HStack(spacing: 5) {
-                field("زبان مقصد", language, .language)
-                field("رسمیت", options.register.rawValue, .register)
-            }
-            HStack(spacing: 5) {
-                field("لحن", options.tone.rawValue, .tone)
-                field("طول", options.length.rawValue, .length)
-            }
-            HStack(spacing: 8) {
-                Toggle("بومی‌سازی", isOn: $options.localize)
-                    .font(.caption.bold()).toggleStyle(.switch).controlSize(.small)
-                    .accessibilityHint("اصطلاح‌ها را مطابق فرهنگ و زبان روزمرهٔ مقصد ترجمه کن")
-                    .fixedSize()
-                Spacer(minLength: 0)
-                Button {
-                    perform(.translate)
-                } label: {
-                    Text(engine?.remote == true ? "ارسال و ترجمه" : "ترجمه")
-                        .font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.75)
-                        .padding(.horizontal, 16).frame(minHeight: 36)
-                        .foregroundStyle(.white).background(Color.lagoon, in: Capsule())
-                }
-            }.padding(.horizontal, 3)
-            Text(
-                options.localize
-                    ? "اصطلاح‌ها با فرهنگ و زبان روزمرهٔ مقصد هماهنگ می‌شوند."
-                    : "ترجمه تا جای ممکن به بیان نویسنده وفادار می‌ماند."
-            )
-            .font(.caption2).foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private func field(_ label: String, _ value: String, _ kind: PickerKind) -> some View {
-        Button {
-            notice = ""
-            picker = kind
-        } label: {
-            HStack(spacing: 4) {
-                Text(label).font(.caption).foregroundStyle(.secondary)
-                Spacer(minLength: 1)
-                Text(value).font(.subheadline.weight(.semibold))
-                Image(systemName: "chevron.down").font(.caption2).foregroundStyle(accent)
-            }.lineLimit(1).minimumScaleFactor(0.66)
-                .padding(.horizontal, 9).frame(minHeight: 40)
-                .background(Color.primary.opacity(0.075), in: RoundedRectangle(cornerRadius: 10))
-        }
-    }
-
     private func selector(_ mode: PickerKind) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 5) {
-                switch mode {
-                case .engine:
-                    if prefs.engines.isEmpty {
-                        Text("موتور آنلاین را در تنظیمات VazheKey، بخش «ویرایش و ترجمه» اضافه کنید.").font(.caption)
-                    }
-                    ForEach(prefs.engines + [Engine.apple]) { item in
-                        let label = item.remote ? "\(item.name) · \(item.model)" : "\(item.name) · روی گوشی"
-                        row(label, chosen: item == engine) { choice = item }
-                    }
-                case .language:
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 5) {
-                        ForEach(TranslationOptions.targets(languages: prefs.languages), id: \.self) { name in
-                            row(name, chosen: name == language) { target = name }
-                        }
-                    }
-                case .register:
-                    ForEach(TranslationOptions.Register.allCases, id: \.self) { value in
-                        row(value.rawValue, chosen: options.register == value) { options.register = value }
-                    }
-                case .tone:
-                    ForEach(TranslationOptions.Tone.allCases, id: \.self) { value in
-                        row(value.rawValue, chosen: options.tone == value) { options.tone = value }
-                    }
-                case .length:
-                    ForEach(TranslationOptions.Length.allCases, id: \.self) { value in
-                        row(value.rawValue, chosen: options.length == value) { options.length = value }
-                    }
+        VStack(spacing: 4) {
+            HStack {
+                Button {
+                    picker = (mode == .engine || mode == .style) ? nil : .style
+                } label: {
+                    Label("برگشت", systemImage: "chevron.forward").font(.subheadline.bold()).foregroundStyle(accent)
+                        .frame(height: 32)
+                }
+                Spacer()
+                if mode == .style {
+                    Button("بازنشانی سبک") { settings.style = TranslationOptions() }.font(.caption)
                 }
             }
-        }.scrollBounceBehavior(.basedOnSize)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 5) {
+                    switch mode {
+                    case .engine:
+                        if prefs.engines.isEmpty {
+                            Text("موتور آنلاین را در تنظیمات VazheKey، بخش «ویرایش با AI» اضافه کنید.").font(.caption)
+                        }
+                        ForEach(prefs.engines + [Engine.apple]) { item in
+                            let label = item.remote ? "\(item.name) · \(item.model)" : "\(item.name) · روی گوشی"
+                            row(label, chosen: item == engine) {
+                                settings.defaultID = prefs.currentEngine
+                                settings.engineID = item.id
+                                picker = nil
+                            }
+                        }
+                    case .style:
+                        styleControls
+                    case .register:
+                        ForEach(TranslationOptions.Register.allCases, id: \.self) { value in
+                            row(value.rawValue, chosen: settings.style.register == value) {
+                                settings.style.register = value
+                                picker = .style
+                            }
+                        }
+                    case .tone:
+                        ForEach(TranslationOptions.Tone.allCases, id: \.self) { value in
+                            row(value.rawValue, chosen: settings.style.tone == value) {
+                                settings.style.tone = value
+                                picker = .style
+                            }
+                        }
+                    case .length:
+                        ForEach(TranslationOptions.Length.allCases, id: \.self) { value in
+                            row(value.rawValue, chosen: settings.style.length == value) {
+                                settings.style.length = value
+                                picker = .style
+                            }
+                        }
+                    case .language: EmptyView()
+                    }
+                }
+            }.scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private var styleControls: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 4) {
+                style("رسمیت", settings.style.register.rawValue, .register)
+                style("لحن", settings.style.tone.rawValue, .tone)
+                style("طول", settings.style.length.rawValue, .length)
+            }
+            Toggle("بومی‌سازی اصطلاح‌ها", isOn: $settings.style.localize).toggleStyle(.switch)
+            Divider()
+            Text("۱۰ تغییر اخیر هر کادر روی همین دستگاه می‌ماند.").font(.caption).foregroundStyle(.secondary)
+            Button(confirmingClear ? "تأیید حذف تاریخچهٔ این کادر" : "پاک کردن تاریخچهٔ این کادر") {
+                if confirmingClear {
+                    do { try clearHistory() } catch { notice = FieldFailure.storage.localizedDescription }
+                    picker = nil
+                } else {
+                    confirmingClear = true
+                }
+            }.foregroundStyle(.red).font(.caption.bold()).frame(minHeight: 30)
+        }
+    }
+
+    private func style(_ title: String, _ value: String, _ mode: PickerKind) -> some View {
+        Button {
+            picker = mode
+        } label: {
+            VStack(spacing: 3) {
+                Text(title).font(.caption2).foregroundStyle(.secondary)
+                Text(value).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.72)
+            }.frame(maxWidth: .infinity, minHeight: 46)
+                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+        }
     }
 
     private func row(_ title: String, chosen: Bool, select: @escaping () -> Void) -> some View {
-        Button {
-            select()
-            picker = nil
-        } label: {
+        Button(action: select) {
             HStack {
                 Image(systemName: chosen ? "checkmark.circle.fill" : "circle").foregroundStyle(accent)
                 Text(title)
@@ -242,10 +296,6 @@ struct WritingTools: View {
     }
 
     private func perform(_ action: EditAction) {
-        guard !sample.isEmpty else {
-            notice = "ابتدا در کادر متن چیزی بنویسید."
-            return
-        }
         var plan = EditingPlan(source: sample, preferred: engine ?? .rules, action: action)
         guard plan.engine != nil else {
             picker = .engine
@@ -255,8 +305,9 @@ struct WritingTools: View {
             notice = EditError.access.localizedDescription
             return
         }
-        plan.target = language
-        plan.translation = options
+        plan.target = language.instructionName
+        plan.targetCode = language.id
+        plan.translation = settings.style
         let request = plan
         launch(action.rawValue + "…") { try await run(request) }
     }
@@ -302,7 +353,7 @@ extension EditAction {
         case .expand: return "arrow.up.left.and.arrow.down.right"
         case .summary: return "doc.text"
         case .bullets: return "list.bullet"
-        case .translate: return "globe"
+        case .apply: return "checkmark"
         }
     }
 }

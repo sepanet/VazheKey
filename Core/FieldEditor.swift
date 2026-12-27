@@ -2,7 +2,7 @@ import Foundation
 
 enum EditStep { case undo, redo }
 
-// Session-only history. The caller must validate the current document before
+// Bounded undo for one document. The caller must validate the current document before
 // moving a change between stacks. A failed operation never consumes an entry.
 struct EditHistory<Entry> {
     private var past = [Entry]()
@@ -26,13 +26,16 @@ struct EditHistory<Entry> {
     }
 }
 
+extension EditHistory: Codable where Entry: Codable {}
+
 enum FieldFailure: LocalizedError {
-    case changed, limited, protected, notApplied
+    case changed, limited, protected, notApplied, storage
     var errorDescription: String? {
         switch self {
         case .changed: return "متن، انتخاب یا محل نوشتن تغییر کرد. دوباره امتحان کنید."
-        case .limited: return "این برنامه دسترسی کافی به متن نمی‌دهد. «انتخاب همه» را بزنید."
+        case .limited: return "مرز کل نوشته مشخص نشد. برای جلوگیری از تغییر ناقص، «انتخاب همه» را بزنید."
         case .protected: return "ویرایش این فیلد در دسترس نیست."
+        case .storage: return "ذخیرهٔ تاریخچه روی دستگاه انجام نشد."
         case .notApplied: return "نتیجه در این فیلد قابل تأیید نیست. متن را بررسی کنید."
         }
     }
@@ -48,14 +51,14 @@ extension EditAnchor {
     }
 }
 
-struct FieldSource {
+struct FieldSource: Codable {
     let origin: EditAnchor
     let text: String
     let trailingUnits: Int
     var whole: Bool { origin.selected.isEmpty }
 }
 
-struct FieldChange {
+struct FieldChange: Codable {
     let source: FieldSource
     let result: String
 }
@@ -76,17 +79,19 @@ struct FieldEditor {
         return value
     }
 
-    private func shifted(_ old: EditAnchor, by offset: Int) async throws -> EditAnchor {
+    private func shifted(_ old: EditAnchor, by offset: Int, probing: Bool = false) async throws -> EditAnchor {
         guard offset != 0 else { return old }
         guard try current(old.document).matches(old) else { throw FieldFailure.changed }
         move(offset)
         var new = try current(old.document)
         // Some hosts update the proxy on the next run loop.
-        for _ in 0..<4 where old.matches(new) {
-            try? await Task.sleep(nanoseconds: 15_000_000)
+        for attempt in 0..<7 {
+            let blank = new.left.isEmpty && new.right.isEmpty
+            if !old.matches(new) && (!blank || attempt >= 2) { break }
+            try? await Task.sleep(nanoseconds: 12_000_000)
             new = try current(old.document)
         }
-        guard new.selected.isEmpty, !old.matches(new) else { throw FieldFailure.limited }
+        guard new.selected.isEmpty, probing || !old.matches(new) else { throw FieldFailure.limited }
         return new
     }
 
@@ -97,7 +102,36 @@ struct FieldEditor {
             for _ in 0..<160 {
                 try Task.checkCancellation()
                 let fragment = forward ? cursor.right : cursor.left
-                if fragment.isEmpty { return (accumulated, cursor) }
+                if fragment.isEmpty {
+                    // A paragraph-only proxy reports an empty window at each line
+                    // break. Probe a single UTF-16 unit before accepting the edge.
+                    var next = try await shifted(cursor, by: forward ? 1 : -1, probing: true)
+                    var breaks = 1
+                    if cursor.left.isEmpty && cursor.right.isEmpty {
+                        // Consecutive empty paragraphs have identical proxies.
+                        // Continue only if content reappears within a short probe.
+                        while next.matches(cursor) && breaks < 6 {
+                            next = try await shifted(cursor, by: forward ? 1 : -1, probing: true)
+                            breaks += 1
+                        }
+                    }
+                    if next.matches(cursor) { return (accumulated, cursor) }
+                    let mirror = forward ? next.left : next.right
+                    let gap: String
+                    if mirror.isEmpty {
+                        gap = String(repeating: "\n", count: breaks)
+                    } else {
+                        gap = String(forward ? mirror.suffix(1) : mirror.prefix(1))
+                        guard gap.utf16.count == 1, gap.first?.isNewline == true else {
+                            _ = try? await shifted(next, by: forward ? -1 : 1)
+                            throw FieldFailure.limited
+                        }
+                    }
+                    guard accumulated.count + gap.count <= 8000 else { throw EditError.large }
+                    accumulated = forward ? accumulated + gap : gap + accumulated
+                    cursor = next
+                    continue
+                }
                 guard fragment.count + accumulated.count <= 8000 else { throw EditError.large }
                 guard !fragment.contains("\u{fffc}") else { throw FieldFailure.limited }
                 let next = try await shifted(cursor, by: (forward ? 1 : -1) * fragment.utf16.count)
@@ -150,7 +184,11 @@ struct FieldEditor {
             guard !start.selected.contains("\u{fffc}") else { throw FieldFailure.limited }
             return FieldSource(origin: start, text: start.selected, trailingUnits: 0)
         }
-        guard !start.left.isEmpty || !start.right.isEmpty else { throw EditError.empty }
+        if start.left.isEmpty && start.right.isEmpty {
+            let field = try await whole(start)
+            guard !field.text.isEmpty else { throw EditError.empty }
+            return field
+        }
         return try await whole(start)
     }
 
@@ -175,7 +213,9 @@ struct FieldEditor {
         let original = change.source
         let id = original.origin.document
         let start = try current(id)
-        guard expected.matches(start), start.selected.isEmpty else { throw FieldFailure.changed }
+        guard expected.document == id, start.selected.isEmpty,
+            original.whole || expected.matches(start)
+        else { throw FieldFailure.changed }
         let old = step == .undo ? change.result : original.text
         let new = step == .undo ? original.text : change.result
         if original.whole {
@@ -215,19 +255,22 @@ struct FieldEditor {
 
     private func eraseSuffix(_ text: String, document: UUID) throws {
         let end = try current(document)
-        guard end.selected.isEmpty, !end.left.isEmpty,
-            end.left.hasSuffix(text) || text.hasSuffix(end.left)
-        else { throw FieldFailure.changed }
+        guard end.selected.isEmpty, endsWith(end, text) else { throw FieldFailure.changed }
         // No suspension or user event is allowed between deletion and insertion.
         for _ in text { delete() }
+    }
+
+    // After a verified walk to the end of a field, or an insertion, some
+    // editors expose an empty left window on a final blank line.
+    private func endsWith(_ end: EditAnchor, _ text: String) -> Bool {
+        if end.left.isEmpty { return text.last?.isNewline == true }
+        return end.left.hasSuffix(text) || text.hasSuffix(end.left)
     }
 
     private func verifiedInsertion(_ value: String, document: UUID) async throws -> EditAnchor {
         for attempt in 0...4 {
             let end = try current(document)
-            if end.selected.isEmpty && !end.left.isEmpty
-                && (end.left.hasSuffix(value) || value.hasSuffix(end.left))
-            {
+            if end.selected.isEmpty && endsWith(end, value) {
                 return end
             }
             if attempt < 4 { try? await Task.sleep(nanoseconds: 15_000_000) }

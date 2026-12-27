@@ -36,6 +36,12 @@ final class KeyboardController: UIInputViewController {
         view.setNeedsLayout()
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        board.refresh()
+        board.settleFocus()
+    }
+
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
         let landscape = traitCollection.verticalSizeClass == .compact
@@ -54,10 +60,9 @@ final class KeyboardController: UIInputViewController {
 
 @MainActor
 final class Board: ObservableObject {
-    enum Pane { case keys, emoji, clips, edit, translation, voice, options }
+    enum Pane { case keys, emoji, clips, edit, voice, options }
     weak var owner: KeyboardController?
     var proxy: (any UITextDocumentProxy)? { owner?.textDocumentProxy }
-    @Published var bar = KeyboardBar()
     @Published var pane: Pane = .keys
     @Published var prefs = Preferences()
     @Published var language = Language.persian
@@ -71,8 +76,9 @@ final class Board: ObservableObject {
     @Published var pendingMic = false
     @Published var launch: MicLaunch?
     @Published var focus: EditAnchor?
-    @Published var edits = EditHistory<FieldChange>()
-    @Published var editPosition: EditAnchor?
+    @Published var documentEdits: DocumentEdits?
+    private var focusUpdate: Task<Void, Never>?
+    private var loadedHistory: UUID?
     @Published var cursorMode = false
     private var glided: (word: String, choices: [String], document: UUID)?
     private var pendingSwipe: (anchor: EditAnchor, choices: [String])?
@@ -108,13 +114,13 @@ final class Board: ObservableObject {
     }
 
     func reset() {
-        bar = KeyboardBar()
         nextAt = nil
         undoneAt = nil
         leaveMic()
         launch = nil
-        edits = EditHistory()
-        editPosition = nil
+        focusUpdate?.cancel()
+        loadedHistory = nil
+        documentEdits = nil
         focus = nil
         glided = nil
         pendingSwipe = nil
@@ -156,7 +162,6 @@ final class Board: ObservableObject {
     }
 
     func use(_ language: Language, remember: Bool = true) {
-        bar.resume()
         undoneAt = nil
         self.language = language
         glided = nil
@@ -198,16 +203,30 @@ final class Board: ObservableObject {
         if let next = language(at: 1) { use(next) }
     }
 
+    // UIKit can initially hand us the previous field or an empty proxy.
+    func settleFocus() {
+        focusUpdate?.cancel()
+        focusUpdate = Task { [weak self] in
+            for delay in [80, 220, 450] {
+                try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000)
+                guard !Task.isCancelled else { return }
+                self?.refresh()
+            }
+        }
+    }
+
     func refresh() {
         if lastDocument != proxy?.documentIdentifier {
             reset()
             updateTraits()
         }
-        let selected = proxy?.isSecureTextEntry != true && proxy?.selectedText?.isEmpty == false
-        bar.selection(selected)
-        if pane == .edit || pane == .translation {
+        if pane == .edit {
             let item = fieldEditor.read()
             if focus != item { focus = item }
+            if loadedHistory != item?.document {
+                loadedHistory = item?.document
+                documentEdits = item.flatMap { EditFiles.local?.read($0.document) }
+            }
         }
         search?.cancel()
         nextAt = nil
@@ -260,7 +279,6 @@ final class Board: ObservableObject {
     }
 
     func swipe(_ path: [CGPoint]) {
-        bar.resume()
         guard canSwipe, let proxy, proxy.selectedText?.isEmpty != false else { return }
         search?.cancel()
         pendingSwipe = nil
@@ -314,7 +332,6 @@ final class Board: ObservableObject {
     }
 
     func type(_ key: String) {
-        bar.resume()
         notice = ""
         glided = nil
         pendingSwipe = nil
@@ -344,7 +361,6 @@ final class Board: ObservableObject {
     }
 
     func accept(_ item: String) {
-        bar.resume()
         if let pendingSwipe {
             guard let proxy, pendingSwipe.anchor == editAnchor(proxy), canSwipe,
                 pendingSwipe.choices.contains(item)
@@ -385,7 +401,6 @@ final class Board: ObservableObject {
     }
 
     func erase() {
-        bar.resume()
         if pendingSwipe != nil {
             pendingSwipe = nil
             refresh()
@@ -406,7 +421,6 @@ final class Board: ObservableObject {
     }
 
     func open(_ item: Pane) {
-        bar.resume()
         if pane == .voice {
             cancelLaunch()
             leaveMic()
@@ -418,7 +432,8 @@ final class Board: ObservableObject {
         clips = []
         pane = pane == item ? .keys : item
         switch pane {
-        case .edit, .translation:
+        case .edit:
+            settleFocus()
             let saved = Store.settings
             prefs.engines = saved.engines
             prefs.currentEngine = saved.currentEngine

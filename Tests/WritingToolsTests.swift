@@ -9,6 +9,7 @@ private final class HostField {
     var text: String
     var range: NSRange
     var window = 6
+    var paragraphOnly = false
     var blocksMotion = false
     var secure = false
     var deletes = 0
@@ -20,10 +21,12 @@ private final class HostField {
 
     var snapshot: EditAnchor? {
         guard !secure, let span = Range(range, in: text) else { return nil }
+        let before = String(text[..<span.lowerBound].suffix(window))
+        let after = String(text[span.upperBound...].prefix(window))
         return EditAnchor(
             document: id, selected: String(text[span]),
-            before: String(text[..<span.lowerBound].suffix(window)),
-            after: String(text[span.upperBound...].prefix(window)))
+            before: paragraphOnly ? before.components(separatedBy: "\n").last : before,
+            after: paragraphOnly ? after.components(separatedBy: "\n").first : after)
     }
 
     var editor: FieldEditor {
@@ -53,20 +56,20 @@ private final class HostField {
 
 final class WritingToolsTests: XCTestCase {
     func testToolsAndLanguages() {
-        XCTAssertFalse(EditAction.writingTools.contains(.translate))
+        XCTAssertFalse(EditAction.writingTools.contains(.apply))
         XCTAssertEqual(EditAction.writingTools[4], .friendly)
         XCTAssertEqual(EditAction.writingTools.count, 10)
         XCTAssertEqual(Set(EditAction.writingTools.map { $0.instruction(target: "") }).count, 10)
         let custom = Language(id: "xy", name: "نمونه", rtl: false, rows: [])
-        let names = TranslationOptions.targets(languages: [.english, custom, custom])
-        XCTAssertTrue(names.contains(custom.name))
-        XCTAssertTrue(names.contains("فارسی"))
+        let names = OutputLanguage.catalog([.english, custom]).map(\.id)
+        XCTAssertTrue(names.contains(custom.id))
+        XCTAssertTrue(names.contains("fa"))
         XCTAssertEqual(names.count, Set(names).count)
     }
 
     func testTranslationOptionsReachOnlyTheChosenProvider() async throws {
         let engine = Engine(id: "text", name: "Custom", kind: .chat)
-        var plan = EditingPlan(source: "سلام", preferred: engine, action: .translate)
+        var plan = EditingPlan(source: "سلام", preferred: engine, action: .apply)
         plan.target = "Français"
         plan.translation = TranslationOptions(register: .informal, tone: .humorous, length: .concise, localize: true)
         let value = try await plan.execute(
@@ -86,8 +89,8 @@ final class WritingToolsTests: XCTestCase {
         XCTAssertEqual(value, "Salut !")
         let instruction = EditAction.friendly.instruction(target: "English", options: plan.translation)
         XCTAssertTrue(instruction.contains("friendly"))
-        XCTAssertFalse(instruction.contains("Localize idioms"))
-        XCTAssertFalse(instruction.contains("Translate to"))
+        XCTAssertTrue(instruction.contains("Localize idioms"))
+        XCTAssertTrue(instruction.contains("Output language: English"))
     }
 
     func testAllTranslationSettingsAffectPrompt() {
@@ -251,6 +254,134 @@ final class WritingToolsTests: XCTestCase {
         } catch FieldFailure.changed {}
         XCTAssertEqual(field.range, caret)
         XCTAssertEqual(field.deletes, 0)
+    }
+
+    @MainActor
+    func testReopenedParagraphProxyReadsWholeFieldFromLastLine() async throws {
+        for (left, right) in [
+            ("خط اول\nخط دوم\nخط آخر", ""), ("خط اول\n\nخط دوم", "\nانتها"),
+            ("خط اول\n", "خط بعدی\nسوم"), ("", "Hello 🙂\nسلام\nپایان"),
+            ("زبان اصلی\n", "\nخط آخر"), ("خط اول\nخط دوم\n", ""), ("اول\n\n\nآخر", ""),
+        ] {
+            let field = HostField(left, "", right)
+            field.paragraphOnly = true
+            let initial = field.range
+            let source = try await field.editor.capture()
+            XCTAssertEqual(source.text, left + right)
+            XCTAssertEqual(field.range, initial)
+            let result = "سطر تازه\nخط دیگر"
+            let after = try await field.editor.apply(result, to: source)
+            XCTAssertEqual(field.text, result)
+            _ = try await field.editor.replay(FieldChange(source: source, result: result), step: .undo, at: after)
+            XCTAssertEqual(field.text, left + right)
+        }
+    }
+
+    @MainActor
+    func testStoredEditsSurviveRestartAndRepositionButStayInTheCorrectDocument() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = EditFiles(directory: folder)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let field = HostField("اولین متن", "", "")
+        var cache = DocumentEdits(position: try XCTUnwrap(field.snapshot), changes: EditHistory())
+        for result in ["اول", "دوم", "سوم", "چهارم"] {
+            let source = try await field.editor.capture()
+            cache.position = try await field.editor.apply(result, to: source)
+            cache.changes.record(FieldChange(source: source, result: result))
+            try store.save(cache)
+        }
+        let other = HostField("چهارم", "", "")
+        XCTAssertNil(store.read(other.id))
+        XCTAssertFalse(cache.available(.undo, at: other.snapshot))
+        field.range = NSRange(location: 1, length: 0)
+        let reopened = EditFiles(directory: folder)
+        for word in ["سوم", "دوم", "اول"] {
+            var loaded = try XCTUnwrap(reopened.read(field.id))
+            XCTAssertTrue(loaded.available(.undo, at: field.snapshot))
+            let change = try XCTUnwrap(loaded.changes.next(.undo))
+            loaded.position = try await field.editor.replay(change, step: .undo, at: loaded.position)
+            loaded.changes.commit(.undo)
+            try reopened.save(loaded)
+            XCTAssertEqual(field.text, word)
+        }
+        let loaded = try XCTUnwrap(reopened.read(field.id))
+        let redo = try XCTUnwrap(loaded.changes.next(.redo))
+        _ = try await field.editor.replay(redo, step: .redo, at: loaded.position)
+        XCTAssertEqual(field.text, "دوم")
+        try store.clear(field.id)
+        XCTAssertNil(store.read(field.id))
+    }
+
+    func testOnlyEightEditedFieldsAreRetained() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = EditFiles(directory: folder)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let fields = (1...9).map { _ in UUID() }
+        for id in fields {
+            let anchor = EditAnchor(document: id, selected: "", before: "a", after: "")
+            try store.save(DocumentEdits(position: anchor, changes: EditHistory()))
+        }
+        XCTAssertNil(store.read(fields[0]))
+        XCTAssertTrue(fields.dropFirst().allSatisfy { store.read($0) != nil })
+    }
+
+    func testWorkspaceHistoryIsSeparateAndCanBeDeleted() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let files = EditFiles(directory: folder)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var workspace = WorkspaceEdits()
+        workspace.changes.record(WorkspaceChange(before: "before", after: "after"))
+        try files.saveWorkspace(workspace)
+        XCTAssertEqual(files.workspace?.text, "after")
+        workspace.changes.commit(.undo)
+        try files.saveWorkspace(workspace)
+        XCTAssertEqual(files.workspace?.text, "before")
+        try files.saveWorkspace(nil)
+        XCTAssertNil(files.workspace)
+    }
+
+    func testPersistencePinningAndBilingualSearch() throws {
+        var settings = WritingPreferences()
+        settings.choose("fa")
+        settings.choose("de")
+        settings.pin("en")
+        settings.pin("fa")
+        settings.style = TranslationOptions(register: .informal, tone: .friendly, length: .concise, localize: true)
+        let data = try JSONEncoder().encode(settings)
+        let saved = try JSONDecoder().decode(WritingPreferences.self, from: data)
+        XCTAssertEqual(settings, saved)
+        let catalog = OutputLanguage.catalog([.persian, .english])
+        XCTAssertGreaterThan(catalog.count, 100)
+        XCTAssertEqual(catalog.first { $0.id == "de" }?.instructionName, "German")
+        let groups = saved.groups(catalog, search: "")
+        XCTAssertEqual(groups.first?.languages.map(\.id), ["fa", "en"])
+        XCTAssertEqual(groups[1].languages.first?.id, "de")
+        let codes = groups.flatMap(\.languages).map(\.id)
+        XCTAssertEqual(Set(codes).count, codes.count)
+        XCTAssertEqual(codes.count, catalog.count)
+        for input in ["آلمانی", "German", "Deutsch"] {
+            XCTAssertTrue(saved.groups(catalog, search: input).flatMap(\.languages).contains { $0.id == "de" })
+        }
+        settings.pin("en")
+        XCTAssertEqual(settings.pins, ["fa"])
+        settings.choose("")
+        XCTAssertEqual(settings.language, "")
+    }
+
+    func testOneLanguagePlanForEveryAIAction() {
+        for action in EditAction.writingTools + [.apply] where action != .tidy {
+            let prompt = action.instruction(target: "German")
+            XCTAssertTrue(prompt.contains("Output language: German"))
+            XCTAssertTrue(prompt.contains("already in German"))
+            XCTAssertTrue(prompt.contains("Detect the input language"))
+            XCTAssertTrue(action.instruction(target: "").contains("Keep the original language"))
+        }
+        let same = EditAction.friendly.instruction(target: "German", sameLanguage: true)
+        XCTAssertTrue(same.contains("already in German"))
+        XCTAssertFalse(same.contains("translate the meaning"))
+        let friendly = EditAction.friendly.instruction(target: "German", options: TranslationOptions(tone: .serious))
+        XCTAssertTrue(friendly.contains("friendly"))
+        XCTAssertFalse(friendly.contains("serious"))
     }
 
     func testHistoryBranchesAndBounds() {

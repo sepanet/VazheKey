@@ -7,11 +7,11 @@ struct Actions: View {
         let field = board.focus
         let selected = field?.selected ?? ""
         let sample = selected.isEmpty ? (field?.left ?? "") + (field?.right ?? "") : selected
-        let matches = field.map { board.editPosition?.matches($0) == true } ?? false
         WritingTools(
-            translating: board.pane == .translation, prefs: board.prefs, sample: sample,
-            selected: !selected.isEmpty, canConnect: board.full,
-            canUndo: matches && board.edits.canUndo, canRedo: matches && board.edits.canRedo,
+            prefs: board.prefs, sample: sample, selected: !selected.isEmpty, canConnect: board.full,
+            canUndo: board.documentEdits?.available(.undo, at: field) == true,
+            canRedo: board.documentEdits?.available(.redo, at: field) == true,
+            clipboard: { board.open(.clips) }, clearHistory: board.clearHistory,
             run: board.edit, history: board.replay
         )
     }
@@ -33,26 +33,52 @@ extension Board {
         defer { refresh() }
         let editor = fieldEditor
         let initialPane = pane
-        guard let focus, let current = editor.read(), current.matches(focus) else { throw FieldFailure.changed }
+        guard let current = editor.read() else { throw FieldFailure.protected }
+        if let focus, focus.document != current.document || focus.selected != current.selected {
+            throw FieldFailure.changed
+        }
         let source = try await editor.capture()
         try Task.checkCancellation()
-        guard pane == initialPane else { throw CancellationError() }
+        guard pane == initialPane, current.document == source.origin.document,
+            current.selected == source.origin.selected
+        else { throw CancellationError() }
         let value = try await plan.process(source.text, allowed: owner?.hasFullAccess == true, persian: fa)
         try Task.checkCancellation()
         guard pane == initialPane else { throw CancellationError() }
         let position = try await editor.apply(value, to: source)
         guard pane == initialPane, !Task.isCancelled else { return }
-        if editPosition?.matches(source.origin) != true { edits = EditHistory() }
-        edits.record(FieldChange(source: source, result: value))
-        editPosition = position
+        var cache = documentEdits ?? DocumentEdits(position: position, changes: EditHistory())
+        if cache.position.document != position.document {
+            cache.changes = EditHistory()
+        } else if source.whole, let last = cache.changes.next(.undo), last.source.whole, last.result != source.text {
+            cache.changes = EditHistory()
+        }
+        cache.position = position
+        cache.changes.record(FieldChange(source: source, result: value))
+        try remember(cache)
     }
 
     func replay(_ step: EditStep) async throws {
         defer { refresh() }
-        guard let item = edits.next(step), let editPosition else { throw FieldFailure.changed }
-        let restored = try await fieldEditor.replay(item, step: step, at: editPosition)
-        guard !Task.isCancelled else { return }
-        edits.commit(step)
-        self.editPosition = restored
+        guard var cache = documentEdits, let item = cache.changes.next(step),
+            cache.available(step, at: fieldEditor.read())
+        else { throw FieldFailure.changed }
+        let restored = try await fieldEditor.replay(item, step: step, at: cache.position)
+        guard !Task.isCancelled, pane == .edit else { return }
+        cache.changes.commit(step)
+        cache.position = restored
+        try remember(cache)
+    }
+
+    private func remember(_ cache: DocumentEdits) throws {
+        documentEdits = cache
+        guard let files = EditFiles.local else { throw FieldFailure.storage }
+        do { try files.save(cache) } catch { throw FieldFailure.storage }
+    }
+
+    func clearHistory() throws {
+        guard let document = fieldEditor.read()?.document else { return }
+        try EditFiles.local?.clear(document)
+        documentEdits = nil
     }
 }

@@ -1,5 +1,9 @@
 import Foundation
 
+#if canImport(NaturalLanguage)
+    import NaturalLanguage
+#endif
+
 extension Engine {
     static let openAIChat = "https://api.openai.com/v1/chat/completions"
     static let suggestedChatModel = "gpt-6-luna"
@@ -16,12 +20,26 @@ struct EditingPlan: Equatable {
     var action: EditAction
     var choice: Engine?
     var target: String
+    var targetCode = ""
+
+    // Use a confident local match only as a same-language shortcut. For short,
+    // ambiguous or mixed inputs the selected model resolves it in one request.
+    private func isTargetLanguage(_ text: String) -> Bool {
+        #if canImport(NaturalLanguage)
+            guard !targetCode.isEmpty, text.filter({ $0.isLetter }).count >= 12 else { return false }
+            let detector = NLLanguageRecognizer()
+            detector.processString(text)
+            let scores = detector.languageHypotheses(withMaximum: 2)
+            return scores.contains { language, score in language.rawValue == targetCode && score >= 0.92 }
+        #else
+            return false
+        #endif
+    }
     var translation = TranslationOptions()
     init(source: String, preferred: Engine, action: EditAction?) {
         self.action = action ?? .fix
         choice = preferred.kind == .rules ? nil : preferred
-        let rtl = Writing.rtl(source, fallback: false)
-        target = rtl ? Language.english.name : Language.persian.name
+        target = ""
     }
 
     var engine: Engine? { action == .tidy ? .rules : choice }
@@ -37,7 +55,7 @@ struct EditingPlan: Equatable {
         guard let engine else { throw EditError.noEngine }
         try Task.checkCancellation()
         let text: String
-        let prompt = action.instruction(target: target, options: translation)
+        let prompt = action.instruction(target: target, options: translation, sameLanguage: isTargetLanguage(source))
         switch engine.kind {
         case .rules:
             guard action == .tidy else { throw EditError.noEngine }
@@ -58,7 +76,7 @@ struct EditingPlan: Equatable {
 
 // Preserve the selection to which an edit belongs. Clipboard-only text may
 // be inserted at the original caret, never over a different selection.
-struct EditAnchor: Equatable {
+struct EditAnchor: Codable, Equatable {
     let document: UUID
     let selected: String
     let before: String?

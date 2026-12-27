@@ -33,16 +33,16 @@ struct Introduction: View {
         Step(
             icon: "mic.fill", title: "دیکته در اپ‌های دیگر",
             body:
-                "برای ضبط، Allow Full Access کیبورد را روشن کنید. روی آیکون VazheKey و سپس میکروفون بزنید. اگر لازم بود، VazheKey را ظرف ۴۵ ثانیه باز کنید تا ضبط خودکار شروع شود.",
+                "برای ضبط، Allow Full Access کیبورد را روشن کنید. روی میکروفون بزنید. اگر لازم بود، VazheKey را ظرف ۴۵ ثانیه باز کنید تا ضبط خودکار شروع شود.",
             tip:
                 "به برنامهٔ قبلی برگردید. ضبط را تمام و متن را درج کنید. مدت آماده‌باش میکروفون را از تنظیمات گفتار تغییر دهید."
         ),
         Step(
             icon: "sparkles", title: "متن را بازبینی کنید",
             body:
-                "برای ویرایش یا ترجمه، در تنظیمات یک موتور متن انتخاب کنید. آیکون VazheKey را بزنید و AI یا ترجمه را باز کنید. اجرای هر ابزار، بخش انتخابی یا کل نوشته را مستقیم تغییر می‌دهد. برای بازگشت از پیکان‌ها استفاده کنید. در حالت آنلاین همین متن به سرویس انتخابی فرستاده می‌شود.",
+                "AI را در نوار کیبورد بزنید، زبان و سبک را انتخاب کنید و «اعمال» را بزنید. با موتور آنلاین، بخش انتخابی یا در نبود انتخاب کل نوشته به سرویس انتخاب‌شده ارسال می‌شود. پیکان‌ها تغییرات همان کادر را برمی‌گردانند.",
             tip:
-                "آخرین کپی را در پنل کلیپ‌بورد ببینید. لمس چرخ‌دنده زبان را عوض می‌کند و نگه داشتن آن تنظیمات را باز می‌کند."
+                "برای دیدن آخرین کپی، کلیپ‌بورد را از داخل AI باز کنید. لمس چرخ‌دنده زبان را عوض می‌کند و نگه داشتن آن تنظیمات را باز می‌کند."
         ),
     ]
 
@@ -107,7 +107,13 @@ struct AppearanceSettings: View {
                         Text("تست").frame(maxWidth: .infinity)
                         Divider().frame(height: 16)
                         Text("تس").frame(maxWidth: .infinity)
-                        VazheMark().frame(width: metrics.bar - 6, height: metrics.bar - 6)
+                        HStack(spacing: 10) {
+                            Image(systemName: "mic.fill")
+                            Text("AI").font(.caption.bold()).foregroundStyle(.white)
+                                .frame(width: 30, height: 27)
+                                .background(Color.lagoon, in: RoundedRectangle(cornerRadius: 9))
+                            Image(systemName: "keyboard.chevron.compact.down")
+                        }.font(.subheadline)
                     }.font(.subheadline).frame(height: metrics.bar)
                         .foregroundStyle(dark ? Color.white : Color.black)
                     VStack(spacing: metrics.gap) {

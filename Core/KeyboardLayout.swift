@@ -28,16 +28,14 @@ struct KeyboardMetrics {
     }
 }
 
-struct KeyboardBar: Equatable {
-    private var selected = false
-    private var manual: Bool?
-    var tools: Bool { manual ?? selected }
-    mutating func selection(_ value: Bool) {
-        if selected != value {
-            selected = value
-            manual = nil
-        }
+enum KeyWidths {
+    static func tools(_ width: CGFloat) -> CGFloat { min(max(102, width * 0.30), 147) }
+
+    static func bottom(width: CGFloat, simple: Bool, rtl: Bool, globe: Bool) -> (space: CGFloat, enter: CGFloat) {
+        let ratio: CGFloat = simple ? (globe ? 0.34 : 0.40) : (globe ? 0.25 : 0.30)
+        let count = CGFloat(4 + (globe ? 1 : 0) + (rtl ? 1 : 0) + (simple ? 0 : 2))
+        let space = max(70, width * ratio)
+        let previous = max(0, (width - space - count * 4) / count)
+        return (space - previous * 0.2, previous * 1.2)
     }
-    mutating func toggle() { manual = !tools }
-    mutating func resume() { manual = nil }
 }

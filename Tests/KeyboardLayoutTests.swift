@@ -3,25 +3,22 @@ import XCTest
 @testable import VazheCore
 
 final class KeyboardLayoutTests: XCTestCase {
-    func testOneToolbarForTypingAndSelection() {
-        var mode = KeyboardBar()
-        XCTAssertFalse(mode.tools)
-        mode.selection(true)
-        XCTAssertTrue(mode.tools)
-        mode.toggle()
-        mode.selection(true)
-        XCTAssertFalse(mode.tools)
-        mode.selection(false)
-        XCTAssertFalse(mode.tools)
-        mode.toggle()
-        XCTAssertTrue(mode.tools)
-        mode.selection(false)
-        XCTAssertTrue(mode.tools)
-        mode.resume()
-        XCTAssertFalse(mode.tools)
-        mode.selection(true)
-        mode.selection(false)
-        XCTAssertFalse(mode.tools)
+    func testToolbarAndWideReturnKey() {
+        for width in [CGFloat(312), 367, 382, 422, 800] {
+            XCTAssertGreaterThanOrEqual(KeyWidths.tools(width), 102)
+            XCTAssertGreaterThanOrEqual(width - KeyWidths.tools(width), width * 0.67)
+            for simple in [true, false] {
+                for rtl in [true, false] {
+                    for globe in [true, false] {
+                        let widths = KeyWidths.bottom(width: width, simple: simple, rtl: rtl, globe: globe)
+                        let count = CGFloat(4 + (globe ? 1 : 0) + (rtl ? 1 : 0) + (simple ? 0 : 2))
+                        let regular = (width - widths.space - widths.enter - 4 * count) / (count - 1)
+                        XCTAssertEqual(widths.enter, regular * 1.2, accuracy: 0.001)
+                        XCTAssertTrue(widths.space > 60)
+                    }
+                }
+            }
+        }
     }
 
     func testCommonGridFitsAllHeightsAndKeepsGlideCentres() {

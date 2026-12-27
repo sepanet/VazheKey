@@ -1,5 +1,4 @@
 import SwiftUI
-import Translation
 
 @main
 struct VazheKeyApp: App {
@@ -74,15 +73,10 @@ private struct Workspace: View {
     @State private var text = ""
     @State private var selection: NSRange?
     @State private var forceRTL: Bool?
-    private enum Tool { case edit, translate }
-    private struct Change {
-        let before: String
-        let after: String
-    }
-    @State private var tool: Tool?
-    @State private var changes = EditHistory<Change>()
-    @State private var translation: Snapshot?
-    @State private var translating = false
+    @State private var tools = false
+    @State private var showClips = false
+    @State private var loadedDraft = false
+    @State private var changes = EditHistory<WorkspaceChange>()
     @State private var notification = ""
     @State private var showGuide = false
     @State private var last = Store.voice
@@ -100,19 +94,19 @@ private struct Workspace: View {
         selection = nil
         let output = item.text.replacingCharacters(in: item.range, with: value)
         if changes.next(.undo)?.after != text { changes = EditHistory() }
-        changes.record(Change(before: text, after: output))
+        changes.record(WorkspaceChange(before: text, after: output))
         text = output
-        notification = ""
+        saveDraft()
         return true
     }
 
     private func edit(_ request: EditingPlan) async throws {
         let origin = snapshot
-        let mode = tool
+        let mode = tools
         let output = try await request.process(
             origin.source, allowed: true, persian: Writing.rtl(origin.source, fallback: true) && voice.language == "fa")
         try Task.checkCancellation()
-        guard mode == tool, text == origin.text, snapshot.range == origin.range,
+        guard mode == tools, text == origin.text, snapshot.range == origin.range,
             replace(origin, with: output)
         else { throw FieldFailure.changed }
     }
@@ -123,7 +117,19 @@ private struct Workspace: View {
         selection = nil
         text = step == .undo ? change.before : change.after
         changes.commit(step)
-        notification = ""
+        saveDraft()
+    }
+
+    private func saveDraft() {
+        do {
+            try EditFiles.local?.saveWorkspace(WorkspaceEdits(changes: changes))
+            notification = ""
+        } catch { notification = FieldFailure.storage.localizedDescription }
+    }
+
+    private func clearHistory() throws {
+        try EditFiles.local?.saveWorkspace(nil)
+        changes = EditHistory()
     }
 
     var body: some View {
@@ -157,7 +163,7 @@ private struct Workspace: View {
                         }.font(.caption.bold())
                     }.padding(.horizontal)
                 }
-                Text("پیش‌نویس با بستن کامل اپ از دست می‌رود. متن ارسالی تا حذف یا جایگزینی روی گوشی می‌ماند.")
+                Text("نسخه‌های ویرایش‌شده با AI روی گوشی می‌مانند. با تغییر دستی نوشته، این تاریخچه پاک می‌شود.")
                     .foregroundStyle(.secondary).font(.caption)
             }.padding()
         }
@@ -172,8 +178,19 @@ private struct Workspace: View {
             }
         }
         .sheet(isPresented: $showGuide) { NavigationStack { Guide() } }
-        .translationPresentation(isPresented: $translating, text: translation?.source ?? "") { value in
-            if let translation, !replace(translation, with: value) { notification = "متن تغییر کرده است." }
+        .sheet(isPresented: $showClips) { NavigationStack { History(active: true) } }
+        .onAppear {
+            guard !loadedDraft else { return }
+            loadedDraft = true
+            if text.isEmpty, let saved = EditFiles.local?.workspace {
+                changes = saved.changes
+                text = saved.text
+            }
+        }
+        .onChange(of: text) { _, value in
+            if changes.canUndo || changes.canRedo, WorkspaceEdits(changes: changes).text != value {
+                do { try clearHistory() } catch { notification = FieldFailure.storage.localizedDescription }
+            }
         }
     }
 
@@ -206,21 +223,10 @@ private struct Workspace: View {
                 }
             HStack {
                 Button {
-                    tool = tool == .edit ? nil : .edit
+                    tools.toggle()
                     focused = false
                 } label: {
                     Label("AI", systemImage: "sparkles")
-                }
-                Spacer()
-                Button("ترجمه") {
-                    tool = tool == .translate ? nil : .translate
-                    focused = false
-                }
-                Spacer()
-                Button("ترجمهٔ اپل") {
-                    translation = snapshot
-                    focused = false
-                    translating = true
                 }
                 Spacer()
                 Button {
@@ -230,16 +236,17 @@ private struct Workspace: View {
                     notification = "کپی شد."
                 } label: {
                     Label("کپی", systemImage: "doc.on.doc")
-                }
-            }.font(.subheadline).disabled(text.isEmpty)
-            if let mode = tool {
+                }.disabled(text.isEmpty)
+            }.font(.subheadline)
+            if tools {
                 WritingTools(
-                    translating: mode == .translate, prefs: prefs, sample: snapshot.source,
+                    prefs: prefs, sample: snapshot.source,
                     selected: !snapshot.range.isEmpty && (selection?.length ?? 0) > 0,
                     canConnect: true, canUndo: changes.next(.undo)?.after == text,
                     canRedo: changes.next(.redo)?.before == text,
+                    clipboard: { showClips = true }, clearHistory: clearHistory,
                     run: edit, history: replay
-                ).frame(height: 228)
+                ).frame(height: 240)
             }
             Button {
                 let value = snapshot.source
@@ -255,7 +262,7 @@ private struct Workspace: View {
             .buttonStyle(.borderedProminent).disabled(text.isEmpty)
             HelpTip(
                 "راهنمای ویرایشگر",
-                "ابزار AI یا ترجمه را باز کنید. با لمس ابزار، متن انتخابی یا کل نوشته مستقیماً تغییر می‌کند. با دو پیکان تغییر را برگردانید یا دوباره اعمال کنید. دکمهٔ چینش، جهت نوشتن را به‌صورت خودکار، فارسی یا لاتین تنظیم می‌کند. با «ارسال به کیبورد» می‌توانید نوشته را از پنل میکروفون در هر برنامه درج کنید."
+                "AI را باز کنید، زبان و سبک را انتخاب کنید و «اعمال» یا یکی از ابزارها را بزنید. با لمس ابزار، متن انتخابی یا کل نوشته مستقیماً تغییر می‌کند. با دو پیکان تغییر را برگردانید یا دوباره اعمال کنید. دکمهٔ چینش، جهت نوشتن را به‌صورت خودکار، فارسی یا لاتین تنظیم می‌کند. با «ارسال به کیبورد» می‌توانید نوشته را از پنل میکروفون در هر برنامه درج کنید."
             )
             Text(notification.isEmpty ? "اگر چیزی انتخاب نکنید، عملیات روی تمام متن انجام می‌شود." : notification)
                 .font(.caption).foregroundStyle(.secondary)
