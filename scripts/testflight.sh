@@ -37,6 +37,10 @@ xcodebuild -project VazheKey.xcodeproj -scheme VazheKey -configuration Release \
 
 app="$archive/Products/Applications/VazheKey.app"
 extension="$app/PlugIns/VazheKeyboard.appex"
+# Verify the offline language data and its attribution in the actual archive.
+cmp Resources/fa-context.tsv "$extension/fa-context.tsv"
+test -s "$extension/fa.txt"
+test -s "$app/PerDT.txt"
 # Keep the app's requested capabilities in the intermediate archive so that
 # Xcode can match both App IDs and sign them with their distribution profiles.
 # This local ad hoc seal is never installed or sent directly to TestFlight.

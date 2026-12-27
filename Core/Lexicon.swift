@@ -2,13 +2,18 @@ import Foundation
 
 struct Lexicon {
     private let entries: [Character: [String]]
-    private let favorites: Set<String>
-    private let known: Set<String>
-    private let protected: Set<String>
+    let favorites: Set<String>
+    let known: Set<String>
+    let protected: Set<String>
     private let language: Language
-    private let grid: GlideGrid
+    let grid: GlideGrid
+    let context: PersianContext
 
-    init(language: Language, personal: String = "", dictionary: String = "", layout: PersianLayout = .mobile) {
+    init(
+        language: Language, personal: String = "", dictionary: String = "", layout: PersianLayout = .mobile,
+        context: PersianContext = PersianContext()
+    ) {
+        self.context = context
         self.language = language
         grid = GlideGrid(
             rows: language.id == "fa" ? layout.rows : language.rows, hasShift: language.id != "fa" || !layout.fullRows)
@@ -29,8 +34,26 @@ struct Lexicon {
         ]
         let conversational =
             language.id == "fa"
-            ? "من ما تو شما او بابا مامان خواهر برادر عشق خوبی سلامتی متشکرم خوبم خداحافظ مرسی ممنون دوستت دارم صبح بخیر خانه خونه میام می‌آیم پیام ممنونم می‌شه اینجا اونجا می‌خواستم هستی حالت چطوره چطوری امشب اینو دارم می‌خوام الان گوشی عکس گفتار برنامه دیکته سلامتون خداقوت کجا فردا می‌تونیم می‌تونی می‌خوای می‌خوایم می‌خواد نمی‌خوام نمی‌تونم می‌دونم می‌دونی نمی‌دونم می‌شه می‌گم می‌گی می‌کنیم می‌کنه می‌کنی می‌رسیم می‌رسه می‌رسم می‌رم می‌ریم می‌ری می‌خونم می‌بینمت می‌بینم میاد میای بیا بریم خب اوکی چرا حتماً چشم قربونت دستت درد نکنه چقدر خوشحالم دلم برات تنگ شده نیست نیستم برگشتم رفتم خودت لطفاً می‌فرستم بفرست زنگ جواب دارم داری ندارم داریم دیگه چیزی نگران نباش خسته نباشی منتظرم امروز می‌خوام بعد الان کی برای چه خبر شب بخواب کمک عزیزم عزیز خواهش قابلی نداره خیلی قشنگ باشه وای ببینم یادم بارون یه آره بله نه چون نمی‌شه نمی‌خواد بذار وقت بخیر فردات مبارک چکار چند دقیقه بعداً خوبه عالیه بنویس درست گفتی امتحان اینترنت آدرس ماشین کتاب مدرسه کار سینما تا شنبه یکشنبه دوشنبه سه‌شنبه چهارشنبه پنجشنبه جمعه"
-            : ""
+            ? """
+            من ما تو او بابا مامان خواهر برادر عشق مرسی دوستت دارم خانه خونه میام می‌آیم می‌شه اینجا
+            اونجا هستی حالت چطوره اینو الان گوشی عکس گفتار دیکته سلامتون خداقوت کجا می‌تونیم می‌تونی
+            می‌خوای می‌خوایم می‌خواد نمی‌خوام نمی‌تونم می‌دونم می‌دونی نمی‌دونم می‌گم می‌گی می‌کنیم
+            می‌کنه می‌کنی می‌رسیم می‌رسه می‌رسم می‌ریم می‌ری می‌خونم می‌بینمت می‌بینم میاد میای بیا
+            بریم خب اوکی چرا چشم قربونت دستت درد نکنه چقدر خوشحالم دلم برات تنگ شده نیست نیستم برگشتم
+            رفتم خودت می‌فرستم بفرست زنگ جواب داری ندارم داریم دیگه چیزی نگران نباش خسته نباشی منتظرم
+            بعد کی برای چه خبر شب بخواب کمک عزیزم عزیز خواهش قابلی نداره قشنگ وای ببینم یادم بارون یه
+            آره بله نه چون نمی‌شه نمی‌خواد بذار فردات مبارک چکار چند دقیقه بعداً خوبه عالیه بنویس درست
+            گفتی امتحان اینترنت آدرس ماشین کتاب مدرسه کار سینما تا شنبه یکشنبه دوشنبه سه‌شنبه چهارشنبه
+            پنجشنبه جمعه دو یک را در از به که با ها یا هم این آن هفته سال ماه کلمه واژه اشتباه لغت
+            فاصله زمان همه منو درباره بیشتر دنیا هست هستید هستیم خوبید خوبین حالتون احوال نباشید خوش
+            اومدی آمدید باشین باشید توی واسه برام دارن گفتن می‌گن می‌خواین می‌دونین می‌تونه می‌کنن
+            می‌رسونم بیام بیای بگم بگو بکن بکنم چیه چی چطوریه اگه همین بعدش یادت کلمات متن جمله لغات
+            زبان تایپ وقت‌ها معمولاً مثلاً اینم کجاست بچه‌ها نصب تنظیمات آیفون دانلود آنلاین آفلاین
+            براتون فعلاً تنها میوه همکاران همکار همیشه کتابخانه بیمارستان دوست‌داشتنی کتاب‌خوان
+            کتابخوان خانه‌داری لطفا می‌شم می‌ذارم می‌زنم اونم هستن می‌کنید پیغام پیامک بیداری تکراری
+            پیشنهاد جایگزین صفحه کاربردی کنید انتخاب اضافه تغییر بده بزن برو بیار ببین بزنم دکمه ذخیره
+            بین بزرگتر کوچیکتر بقیه
+            """ : ""
         let common =
             custom
             + ((seeds[language.id] ?? "") + " " + conversational)
@@ -51,13 +74,33 @@ struct Lexicon {
         prediction(path, grid: grid, previous: "").choices
     }
 
-    private static let continuations: [String: Set<String>] = [
-        "سلام": ["خوبی", "عزیزم", "چطوری", "وقت"], "وقت": ["بخیر"], "صبح": ["بخیر"], "شب": ["بخیر"],
-        "خیلی": ["خوب", "ممنون", "عالی", "زیاد"], "دوستت": ["دارم"], "دوست": ["دارم"],
-        "من": ["هم", "می‌خوام", "نمی‌دونم"], "خواهش": ["می‌کنم"], "چه": ["خبر", "ساعت", "کار"],
+    static let continuations: [String: Set<String>] = [
+        "سلام": ["خوبی", "عزیزم", "چطوری", "وقت", "دنیا", "دوست", "دوستان", "حالت", "بچه‌ها"], "وقت": ["بخیر"],
+        "صبح": ["بخیر"], "شب": ["بخیر"],
+        "خیلی": ["خوب", "ممنون", "عالی", "زیاد", "خوبه", "وقت‌ها", "خوبی", "بهتر", "خوشحال"], "دوستت": ["دارم"],
+        "دوست": ["دارم"],
+        "من": ["هم", "می‌خوام", "نمی‌دونم", "هستم", "خوبم", "دوست", "امروز", "باید"], "خواهش": ["می‌کنم"],
+        "چه": ["خبر", "ساعت", "کار"],
         "خسته": ["نباشی", "نباشید"], "نگران": ["نباش"], "حالت": ["چطوره"], "حالتون": ["چطوره"],
-        "این": ["یک", "بار", "موضوع"], "یک": ["تست", "نفر", "بار"], "تولدت": ["مبارک"], "دستت": ["درد"],
-        "درد": ["نکنه"], "خدا": ["رو", "حافظ", "کنه"], "ممنون": ["از", "که"], "چطور": ["هستی", "میشه"],
+        "این": ["یک", "بار", "موضوع", "برنامه", "کیبورد", "کلمه", "متن", "کار", "رو"], "یک": ["تست", "نفر", "بار"],
+        "تولدت": ["مبارک"], "دستت": ["درد"],
+        "درد": ["نکنه"], "خدا": ["رو", "حافظ", "کنه"], "ممنون": ["از", "که", "میشم", "می‌شم"], "چطور": ["هستی", "میشه"],
+        "دو": ["کلمه", "تا", "نفر", "روز", "بار"], "هر": ["روز", "بار", "دو", "هفته", "ماه", "سال"],
+        "زمان": ["تایپ", "نوشتن", "ویرایش"], "چند": ["کلمه", "تا", "دقیقه", "روز", "نفر", "بار"],
+        "خیلی‌ها": ["می‌گن"], "روز": ["خوب", "بخیر", "گذشته"], "هوش": ["مصنوعی"], "کیبورد": ["فارسی", "آیفون"],
+        "تایپ": ["کردن", "فارسی", "شده"], "زبان": ["فارسی", "انگلیسی"], "دست": ["شما", "شماها"],
+        "به": ["نظر", "خاطر", "خیر", "من", "شما", "هم", "همین"], "با": ["هم", "شما", "من", "این", "تشکر"],
+        "از": ["شما", "این", "من", "همه", "طرف"], "خوب": ["هستم", "است", "بود", "شد"], "همه": ["چیز", "رو"],
+        "شما": ["چطور", "خوبید", "هستید"], "خوش": ["آمدید", "اومدی"], "عرض": ["سلام", "کردم"],
+        "صبحانه": ["خوردم"], "امروز": ["هوا", "خیلی", "می‌خوام"], "لطفاً": ["کمک", "بفرمایید"],
+        "اینترنت": ["گوشی"], "متن": ["فارسی", "انتخابی", "رو"], "اسم": ["من", "شما"], "دوباره": ["تلاش", "کن"],
+        "لطفا": ["کمک", "بفرمایید", "بررسی"], "حرف": ["بزن", "بزنم"], "هوا": ["خوبه", "چطوره"],
+        "مثل": ["این", "همیشه"], "میشه": ["یک", "این", "بگی", "بفرستی"], "مرسی": ["از", "که", "عزیزم"],
+        "اینکه": ["چطور", "چرا"],
+        "بهترین": ["راه", "گزینه", "روش"], "کلمه": ["بعدی", "اشتباه", "درست"], "انتخاب": ["متن", "کن", "کردن"],
+        "اضافه": ["کن", "کردن", "بشه", "شد"], "بررسی": ["کن", "کردن", "می‌کنم"], "تغییر": ["بده", "زبان", "دادن"],
+        "درست": ["شده", "کن", "شد", "کردن", "میشه"], "برای": ["من", "شما", "این"], "می‌خوام": ["که", "یه", "این"],
+        "هم": ["میشه", "خوبه", "درست"], "توی": ["برنامه", "کیبورد", "این", "گوشی"], "منو": ["ببین", "صدا"],
         "good": ["morning", "night"], "thank": ["you"], "see": ["you"], "how": ["are"],
     ]
 
@@ -94,11 +137,16 @@ struct Lexicon {
         return cased(fixed, like: token)
     }
 
-    private func repair(_ token: String) -> String? {
+    private func choices(_ token: String, previous: String) -> [RepairChoice] {
+        if language.id == "fa" { return persianChoices(token, previous: previous) }
+        guard language.id == "en", let fixed = englishRepair(token) else { return [] }
+        return [RepairChoice(text: fixed, automatic: true)]
+    }
+
+    private func englishRepair(_ token: String) -> String? {
         if let fixed = correction(token) { return fixed }
         let lower = token.lowercased(with: language.locale)
-        guard language.id == "fa" || language.id == "en",
-            !protected.contains(lower), !known.contains(lower),
+        guard !protected.contains(lower), !known.contains(lower),
             !token.dropFirst().contains(where: \.isUppercase),
             let match = nearMatch(lower)
         else { return nil }
@@ -113,24 +161,46 @@ struct Lexicon {
         guard !word.isEmpty else { return nil }
         let chunk = before.suffix(128).reversed().prefix { !$0.isWhitespace }
         guard !chunk.contains(where: { $0.isNumber || "@/#_:.\\-".contains($0) }),
-            let fixed = repair(word), fixed != word
+            let best = choices(word, previous: Writing.previousWord(before, token: word)).first,
+            best.automatic, best.text != word
         else { return nil }
-        return (word, fixed + " ")
+        return (word, best.text + " ")
     }
 
-    func nextWords(after context: String) -> [String] {
-        guard language.id == "fa" || language.id == "en", context.last?.isWhitespace == true else { return [] }
-        let last = Writing.token(String(context.suffix(64)).trimmingCharacters(in: .whitespaces)).lowercased()
-        let next = Self.continuations[last] ?? []
-        return Array(next.filter { Writing.rtl($0, fallback: language.rtl) == language.rtl }.sorted().prefix(3))
+    func nextWords(after before: String) -> [String] {
+        guard language.id == "fa" || language.id == "en", before.last?.isWhitespace == true else { return [] }
+        let last = Writing.token(String(before.suffix(64)).trimmingCharacters(in: .whitespaces)).lowercased()
+        let items = Self.continuations[last] ?? []
+        let preferred = items.filter { Writing.rtl($0, fallback: language.rtl) == language.rtl }
+            .sorted { a, b in
+                let l = context.pair(last, a)
+                let r = context.pair(last, b)
+                return l == r ? a < b : l > r
+            }
+        var result = Array(preferred.prefix(3))
+        if language.id == "fa" {
+            for next in context.following(last) where result.count < 3 && !result.contains(next.word) {
+                result.append(next.word)
+            }
+        }
+        return result
     }
 
-    func suggestions(_ token: String, extra: [String] = []) -> [String] {
+    func suggestions(_ token: String, extra: [String] = [], previous: String = "") -> [String] {
         let lower = token.lowercased(with: language.locale)
         guard let initial = lower.first else { return [] }
-        var result = [String]()
-        if let fixed = repair(token) { result.append(fixed) }
-        for word in extra + (entries[initial] ?? []) {
+        var result = choices(token, previous: previous).map(\.text)
+        if result.count >= 3 { return result }
+        var completions = extra
+        if language.id == "fa" {
+            let priority = (entries[initial] ?? []).prefix(while: { protected.contains($0) })
+            let expected = nextWords(after: previous + " ")
+            completions = Array(priority) + expected + context.following(previous).map(\.word) + extra
+            let common = (entries[initial] ?? []).prefix(while: { favorites.contains($0) })
+            completions += common
+            completions += context.completions(lower)
+        }
+        for word in completions + (entries[initial] ?? []) {
             let comparison =
                 language.id == "fa" && !protected.contains(word) ? word : word.lowercased(with: language.locale)
             guard comparison != lower, comparison.hasPrefix(lower) else { continue }

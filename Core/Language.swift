@@ -89,6 +89,15 @@ enum Writing {
         return result.count == 40 ? "" : result
     }
 
+    // Look only at the adjacent word on this line. Never cross punctuation.
+    static func previousWord(_ before: String, token current: String) -> String {
+        guard before.hasSuffix(current) else { return "" }
+        var prefix = before.dropLast(current.count).suffix(64)
+        guard prefix.last == " " || prefix.last == "\t" else { return "" }
+        while prefix.last == " " || prefix.last == "\t" { prefix = prefix.dropLast() }
+        return token(String(prefix))
+    }
+
     static func normalize(_ text: String, persian: Bool) -> String {
         var value = text.replacingOccurrences(of: "[ \t]+([،؛؟!,.?])", with: "$1", options: .regularExpression)
         if persian {

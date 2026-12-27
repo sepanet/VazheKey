@@ -177,7 +177,9 @@ final class Board: ObservableObject {
                 let result = await Task.detached(priority: .utility) {
                     let file = Bundle.main.url(forResource: language.id, withExtension: "txt")
                     let words = file.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
-                    return Lexicon(language: language, personal: personal, dictionary: words, layout: layout)
+                    let context: PersianContext = language.id == "fa" ? .bundled : PersianContext()
+                    return Lexicon(
+                        language: language, personal: personal, dictionary: words, layout: layout, context: context)
                 }.value
                 guard !Task.isCancelled else { return }
                 self.lexicon = result
@@ -242,8 +244,9 @@ final class Board: ObservableObject {
             }
             let lex = lexicon
             let completions = extra
+            let previous = Writing.previousWord(context, token: token)
             let items = await Task.detached {
-                lex.suggestions(token, extra: completions)
+                lex.suggestions(token, extra: completions, previous: previous)
             }.value
             if !Task.isCancelled {
                 suggestedFor = token

@@ -55,6 +55,10 @@ struct Setup: View {
                 )
                 Toggle("پیشنهاد واژه", isOn: $prefs.suggestions)
                 Toggle("اصلاح خودکار با فاصله", isOn: $prefs.correction)
+                HelpTip(
+                    "انتخاب واژه و فاصلهٔ جاافتاده",
+                    "کیبورد روی گوشی از واژه‌نامهٔ هضم، آمار متن‌های فارسی PerDT و چند عبارت محاوره‌ای کمک می‌گیرد. حرف‌های مجاور، فراوانی و کلمهٔ قبلی روی ترتیب پیشنهادها اثر دارند. اگر دو واژه چسبیده باشند، مثلاً «سلامخوبی»، با زدن فاصله به «سلام خوبی» تبدیل می‌شوند. اگر چند جواب نزدیک باشند، از نوار پیشنهادها انتخاب کنید. اگر اصلاحی را نمی‌خواهید، بلافاصله حذف را بزنید یا آن واژه را به واژه‌های شخصی بیفزایید."
+                )
                 Toggle("اعداد فارسی", isOn: $prefs.usePersianDigits)
                 Toggle("علامت جهت برای زبان‌های راست‌چین", isOn: $prefs.directionMark)
                 TextField("واژه‌های شخصی با فاصله", text: $prefs.personalWords, axis: .vertical)
@@ -144,7 +148,7 @@ struct Setup: View {
                 )
             }
             Section("مجوزها") {
-                ForEach(["Hazm", "WhisperKit"], id: \.self) { name in
+                ForEach(["Hazm", "PerDT", "WhisperKit"], id: \.self) { name in
                     NavigationLink(name) {
                         ScrollView {
                             if let file = Bundle.main.url(forResource: name, withExtension: "txt"),
