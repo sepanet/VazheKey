@@ -63,6 +63,29 @@ struct FieldChange: Codable {
     let result: String
 }
 
+// A cooperating editor can expose the whole document as a single selection.
+// Check the exact UTF-16 length and both sides of the original caret before
+// allowing the request. Keep the unselected origin for whole-document undo.
+struct AutomaticSelection {
+    let source: FieldSource
+    let range: FieldSource
+    let restore: () -> Void
+
+    init(start: EditAnchor, active: EditAnchor, length: Int, caret: Int, restore: @escaping () -> Void) throws {
+        let value = active.selected
+        guard start.document == active.document, start.selected.isEmpty, !value.isEmpty,
+            value.utf16.count == length, (0...length).contains(caret),
+            let offset = Range(NSRange(location: caret, length: 0), in: value)?.lowerBound,
+            value[..<offset].hasSuffix(start.left), value[offset...].hasPrefix(start.right)
+        else { throw FieldFailure.changed }
+        guard !value.contains("\u{fffc}") else { throw FieldFailure.limited }
+        guard value.count <= 8000, value.utf8.count <= 48000 else { throw EditError.large }
+        source = FieldSource(origin: start, text: value, trailingUnits: length - caret)
+        range = FieldSource(origin: active, text: value, trailingUnits: 0)
+        self.restore = restore
+    }
+}
+
 // UITextDocumentProxy exposes a window on either side of the insertion point,
 // not a range spanning the field. Read only on a user action, with bounded,
 // verified cursor movements. The closures always refer to the current proxy.
@@ -84,12 +107,18 @@ struct FieldEditor {
         guard try current(old.document).matches(old) else { throw FieldFailure.changed }
         move(offset)
         var new = try current(old.document)
-        // Some hosts update the proxy on the next run loop.
-        for attempt in 0..<7 {
-            let blank = new.left.isEmpty && new.right.isEmpty
-            if !old.matches(new) && (!blank || attempt >= 2) { break }
-            try? await Task.sleep(nanoseconds: 12_000_000)
-            new = try current(old.document)
+        // Remote text views can lag several frames behind a cursor move.
+        // Wait for a stable view instead of treating a transient blank as an edge.
+        let delayed = old.matches(new) || (new.left.isEmpty && new.right.isEmpty)
+        if delayed {
+            let limit = probing ? 12 : 32
+            for attempt in 0..<limit {
+                try await Task.sleep(nanoseconds: 12_000_000)
+                let sample = try current(old.document)
+                let stable = new.matches(sample) && !old.matches(sample)
+                new = sample
+                if stable && (!new.left.isEmpty || !new.right.isEmpty || attempt >= 5) { break }
+            }
         }
         guard new.selected.isEmpty, probing || !old.matches(new) else { throw FieldFailure.limited }
         return new
@@ -268,12 +297,12 @@ struct FieldEditor {
     }
 
     private func verifiedInsertion(_ value: String, document: UUID) async throws -> EditAnchor {
-        for attempt in 0...4 {
+        for attempt in 0...20 {
             let end = try current(document)
             if end.selected.isEmpty && endsWith(end, value) {
                 return end
             }
-            if attempt < 4 { try? await Task.sleep(nanoseconds: 15_000_000) }
+            if attempt < 20 { try? await Task.sleep(nanoseconds: 15_000_000) }
         }
         throw FieldFailure.notApplied
     }

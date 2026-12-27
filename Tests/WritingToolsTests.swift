@@ -55,6 +55,70 @@ private final class HostField {
 }
 
 final class WritingToolsTests: XCTestCase {
+    @MainActor
+    func testAutomaticWholeSelectionUsesOneInsertionWithoutMovingCaret() async throws {
+        for (before, after) in [
+            ("Was ist hier los?", ""), ("Was ist ", "hier los?"), ("", "Was ist hier los?"),
+            ("سلام 👩🏻‍💻\n", "Was ist hier los?\nخط پایانی"),
+        ] {
+            let field = HostField(before, "", after)
+            field.blocksMotion = true
+            let start = try XCTUnwrap(field.snapshot)
+            let caret = field.range
+            field.range = NSRange(location: 0, length: field.text.utf16.count)
+            let all = try XCTUnwrap(field.snapshot)
+            let selection = try AutomaticSelection(
+                start: start, active: all, length: field.text.utf16.count,
+                caret: caret.location, restore: { field.range = caret })
+            XCTAssertTrue(selection.source.whole)
+            XCTAssertEqual(selection.source.text, before + after)
+            XCTAssertEqual(selection.source.trailingUnits, after.utf16.count)
+            XCTAssertFalse(selection.range.whole)
+            _ = try await field.editor.apply("اینجا چه خبر است؟", to: selection.range)
+            XCTAssertEqual(field.text, "اینجا چه خبر است؟")
+            XCTAssertEqual(field.deletes, 0)
+        }
+    }
+
+    @MainActor
+    func testAutomaticSelectionRejectsWrongFieldPartialTextOrChangedSelection() async throws {
+        let field = HostField("Was ist hier los?", "", "")
+        let start = try XCTUnwrap(field.snapshot)
+        field.range = NSRange(location: 0, length: 17)
+        let all = try XCTUnwrap(field.snapshot)
+        XCTAssertThrowsError(try AutomaticSelection(start: start, active: all, length: 15, caret: 17, restore: {}))
+        XCTAssertThrowsError(try AutomaticSelection(start: all, active: all, length: 17, caret: 17, restore: {}))
+        XCTAssertThrowsError(try AutomaticSelection(start: start, active: all, length: 17, caret: 7, restore: {}))
+        let other = EditAnchor(document: UUID(), selected: field.text, before: "", after: "")
+        XCTAssertThrowsError(try AutomaticSelection(start: start, active: other, length: 17, caret: 17, restore: {}))
+        let captured = try AutomaticSelection(start: start, active: all, length: 17, caret: 17, restore: {})
+        field.range = NSRange(location: 0, length: 3)
+        do {
+            _ = try await field.editor.apply("اشتباه", to: captured.range)
+            XCTFail("Selection changed")
+        } catch FieldFailure.changed {}
+        XCTAssertEqual(field.text, "Was ist hier los?")
+    }
+
+    @MainActor
+    func testDelayedHostUpdatesDoNotTriggerBoundaryError() async throws {
+        let field = HostField("Was ist hier los?", "", "")
+        field.window = 64
+        let actual = field.editor
+        let delayed = FieldEditor(
+            read: actual.read,
+            move: { step in
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 110_000_000)
+                    actual.move(step)
+                }
+            }, delete: actual.delete, insert: actual.insert)
+        let source = try await delayed.capture()
+        XCTAssertEqual(source.text, "Was ist hier los?")
+        _ = try await delayed.apply("اینجا چه خبر است؟", to: source)
+        XCTAssertEqual(field.text, "اینجا چه خبر است؟")
+    }
+
     func testToolsAndLanguages() {
         XCTAssertFalse(EditAction.writingTools.contains(.apply))
         XCTAssertEqual(EditAction.writingTools[4], .friendly)

@@ -37,7 +37,12 @@ struct WritingPad: UIViewRepresentable {
         if !focused && view.isFirstResponder { view.resignFirstResponder() }
     }
 
-    final class Coordinator: NSObject, UITextViewDelegate {
+    static func dismantleUIView(_ uiView: UITextView, coordinator: Coordinator) {
+        coordinator.host.end()
+    }
+
+    @MainActor final class Coordinator: NSObject, UITextViewDelegate {
+        let host = PadSelectionHost()
         var parent: WritingPad
         var updating = false
         var applied: Bool?
@@ -62,6 +67,7 @@ struct WritingPad: UIViewRepresentable {
 
         func textViewDidChange(_ view: UITextView) {
             guard !updating else { return }
+            host.changed()
             parent.text = view.text
             if view.markedTextRange == nil { align(view) }
         }
@@ -71,8 +77,12 @@ struct WritingPad: UIViewRepresentable {
             parent.selection = view.selectedRange
         }
 
-        func textViewDidBeginEditing(_ view: UITextView) { parent.focused = true }
+        func textViewDidBeginEditing(_ view: UITextView) {
+            host.begin(view)
+            parent.focused = true
+        }
         func textViewDidEndEditing(_ view: UITextView) {
+            host.end()
             if !updating { parent.focused = false }
         }
     }

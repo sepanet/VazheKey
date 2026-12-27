@@ -37,7 +37,11 @@ extension Board {
         if let focus, focus.document != current.document || focus.selected != current.selected {
             throw FieldFailure.changed
         }
-        let source = try await editor.capture()
+        let automatic = try await PadSelection.select(in: editor, from: current)
+        var inserted = false
+        defer { if !inserted { automatic?.restore() } }
+        let source: FieldSource
+        if let automatic { source = automatic.source } else { source = try await editor.capture() }
         try Task.checkCancellation()
         guard pane == initialPane, current.document == source.origin.document,
             current.selected == source.origin.selected
@@ -45,7 +49,8 @@ extension Board {
         let value = try await plan.process(source.text, allowed: owner?.hasFullAccess == true, persian: fa)
         try Task.checkCancellation()
         guard pane == initialPane else { throw CancellationError() }
-        let position = try await editor.apply(value, to: source)
+        let position = try await editor.apply(value, to: automatic?.range ?? source)
+        inserted = true
         guard pane == initialPane, !Task.isCancelled else { return }
         var cache = documentEdits ?? DocumentEdits(position: position, changes: EditHistory())
         if cache.position.document != position.document {
@@ -63,7 +68,22 @@ extension Board {
         guard var cache = documentEdits, let item = cache.changes.next(step),
             cache.available(step, at: fieldEditor.read())
         else { throw FieldFailure.changed }
-        let restored = try await fieldEditor.replay(item, step: step, at: cache.position)
+        let editor = fieldEditor
+        let restored: EditAnchor
+        if item.source.whole, let start = editor.read(),
+            let selection = try await PadSelection.select(in: editor, from: start)
+        {
+            do {
+                let expected = step == .undo ? item.result : item.source.text
+                guard selection.source.text.utf8.elementsEqual(expected.utf8) else { throw FieldFailure.changed }
+                restored = try await editor.apply(step == .undo ? item.source.text : item.result, to: selection.range)
+            } catch {
+                selection.restore()
+                throw error
+            }
+        } else {
+            restored = try await editor.replay(item, step: step, at: cache.position)
+        }
         guard !Task.isCancelled, pane == .edit else { return }
         cache.changes.commit(step)
         cache.position = restored

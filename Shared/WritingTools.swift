@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct WritingTools: View {
-    private enum PickerKind { case language, style, register, tone, length, engine }
+    private enum PickerKind { case language, register, tone, length, engine }
 
     let prefs: Preferences
     let sample: String
@@ -57,9 +57,13 @@ struct WritingTools: View {
                     }
                 }
                 ScrollView {
-                    VStack(spacing: 5) {
+                    VStack(spacing: 4) {
                         controls
                         actions
+                        styleControls
+                        Text(actionHint).font(.caption2).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 3)
+                        maintenance
                     }
                 }.scrollBounceBehavior(.basedOnSize)
                     .disabled(work != nil).opacity(work == nil ? 1 : 0.55)
@@ -74,6 +78,10 @@ struct WritingTools: View {
         .onChange(of: phase) { _, value in
             if value == .active { settings = Store.writing }
             if value == .background { cancel() }
+        }
+        .onChange(of: sample) { _, _ in
+            notice = ""
+            confirmingClear = false
         }
         .onChange(of: settings) { _, value in
             if value != Store.writing { Store.remember(value, share: canConnect) }
@@ -142,23 +150,13 @@ struct WritingTools: View {
                     Text(language.name).font(.subheadline.weight(.medium))
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.down").font(.caption2)
-                }.padding(.horizontal, 9).frame(minHeight: 36)
+                }.padding(.horizontal, 9).frame(minHeight: 32)
                     .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
             }.accessibilityLabel("زبان، \(language.name)")
             Button {
-                notice = ""
-                confirmingClear = false
-                picker = .style
-            } label: {
-                Label("سبک", systemImage: "slider.horizontal.3")
-                    .font(.caption.bold()).frame(width: 68, height: 36)
-                    .foregroundStyle(settings.style == TranslationOptions() ? Color.primary : accent)
-                    .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
-            }
-            Button {
                 perform(.apply)
             } label: {
-                Text("اعمال").font(.subheadline.bold()).frame(width: 66, height: 36)
+                Text("اعمال").font(.subheadline.bold()).frame(width: 78, height: 32)
                     .foregroundStyle(.white).background(Color.lagoon, in: RoundedRectangle(cornerRadius: 10))
             }
         }.lineLimit(1).minimumScaleFactor(0.7)
@@ -166,23 +164,21 @@ struct WritingTools: View {
 
     private var actions: some View {
         VStack(spacing: 4) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 5), spacing: 5) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 5), spacing: 4) {
                 ForEach(EditAction.writingTools, id: \.self) { action in
                     Button {
                         perform(action)
                     } label: {
-                        VStack(spacing: 3) {
-                            Image(systemName: action.icon).font(.system(size: 17, weight: .medium))
+                        VStack(spacing: 2) {
+                            Image(systemName: action.icon).font(.system(size: 15, weight: .medium))
                                 .foregroundStyle(accent)
                             Text(action.rawValue).font(.caption).lineLimit(1).minimumScaleFactor(0.66)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .frame(maxWidth: .infinity, minHeight: 40)
                         .background(Color.primary.opacity(0.075), in: RoundedRectangle(cornerRadius: 10))
                     }
                 }
             }
-            Text(actionHint).font(.caption2).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -196,15 +192,14 @@ struct WritingTools: View {
         VStack(spacing: 4) {
             HStack {
                 Button {
-                    picker = (mode == .engine || mode == .style) ? nil : .style
+                    picker = nil
                 } label: {
                     Label("برگشت", systemImage: "chevron.forward").font(.subheadline.bold()).foregroundStyle(accent)
                         .frame(height: 32)
                 }
                 Spacer()
-                if mode == .style {
-                    Button("بازنشانی سبک") { settings.style = TranslationOptions() }.font(.caption)
-                }
+                Text(mode == .register ? "رسمیت" : mode == .tone ? "لحن" : mode == .length ? "طول" : "موتور")
+                    .font(.subheadline.bold())
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 5) {
@@ -221,27 +216,25 @@ struct WritingTools: View {
                                 picker = nil
                             }
                         }
-                    case .style:
-                        styleControls
                     case .register:
                         ForEach(TranslationOptions.Register.allCases, id: \.self) { value in
                             row(value.rawValue, chosen: settings.style.register == value) {
                                 settings.style.register = value
-                                picker = .style
+                                picker = nil
                             }
                         }
                     case .tone:
                         ForEach(TranslationOptions.Tone.allCases, id: \.self) { value in
                             row(value.rawValue, chosen: settings.style.tone == value) {
                                 settings.style.tone = value
-                                picker = .style
+                                picker = nil
                             }
                         }
                     case .length:
                         ForEach(TranslationOptions.Length.allCases, id: \.self) { value in
                             row(value.rawValue, chosen: settings.style.length == value) {
                                 settings.style.length = value
-                                picker = .style
+                                picker = nil
                             }
                         }
                     case .language: EmptyView()
@@ -252,19 +245,37 @@ struct WritingTools: View {
     }
 
     private var styleControls: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 4) {
-                style("رسمیت", settings.style.register.rawValue, .register)
-                style("لحن", settings.style.tone.rawValue, .tone)
-                style("طول", settings.style.length.rawValue, .length)
-            }
-            Toggle("بومی‌سازی اصطلاح‌ها", isOn: $settings.style.localize).toggleStyle(.switch)
+        HStack(spacing: 4) {
+            style("رسمیت", settings.style.register.rawValue, .register)
+            style("لحن", settings.style.tone.rawValue, .tone)
+            style("طول", settings.style.length.rawValue, .length)
+            Button {
+                settings.style.localize.toggle()
+            } label: {
+                VStack(spacing: 2) {
+                    Image(systemName: settings.style.localize ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(settings.style.localize ? accent : Color.secondary)
+                    Text("بومی‌سازی").font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.7)
+                }.frame(maxWidth: .infinity, minHeight: 40)
+                    .background(
+                        settings.style.localize ? accent.opacity(0.14) : Color.primary.opacity(0.06),
+                        in: RoundedRectangle(cornerRadius: 10))
+            }.accessibilityValue(settings.style.localize ? "روشن" : "خاموش")
+        }
+    }
+
+    private var maintenance: some View {
+        VStack(spacing: 4) {
+            Button("بازنشانی سبک") {
+                settings.style = TranslationOptions()
+                confirmingClear = false
+            }.font(.caption.bold()).foregroundStyle(accent).frame(minHeight: 32)
             Divider()
             Text("۱۰ تغییر اخیر هر کادر روی همین دستگاه می‌ماند.").font(.caption).foregroundStyle(.secondary)
             Button(confirmingClear ? "تأیید حذف تاریخچهٔ این کادر" : "پاک کردن تاریخچهٔ این کادر") {
                 if confirmingClear {
                     do { try clearHistory() } catch { notice = FieldFailure.storage.localizedDescription }
-                    picker = nil
+                    confirmingClear = false
                 } else {
                     confirmingClear = true
                 }
@@ -277,9 +288,12 @@ struct WritingTools: View {
             picker = mode
         } label: {
             VStack(spacing: 3) {
-                Text(title).font(.caption2).foregroundStyle(.secondary)
+                HStack(spacing: 3) {
+                    Text(title).font(.caption2)
+                    Image(systemName: "chevron.down").font(.system(size: 8))
+                }.foregroundStyle(.secondary)
                 Text(value).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.72)
-            }.frame(maxWidth: .infinity, minHeight: 46)
+            }.frame(maxWidth: .infinity, minHeight: 40)
                 .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
         }
     }
