@@ -46,7 +46,7 @@ final class PadSelectionHost {
     func changed() { pending = nil }
 
     private func handle(_ view: UITextView) {
-        guard let session, view.isFirstResponder, view.window?.isKeyWindow == true,
+        guard let session, view.isFirstResponder,
             view.window?.windowScene?.activationState == .foregroundActive,
             view.markedTextRange == nil, !view.isSecureTextEntry,
             let request: PadSelection = Store.read(PadSelection.requestKey, fallback: nil),
@@ -69,7 +69,10 @@ final class PadSelectionHost {
         let count = text.count > 8000 || text.utf8.count > 48000 ? -1 : text.utf16.count
         if count > 0 {
             pending = (request.token, caret, text)
-            view.selectedRange = NSRange(location: 0, length: count)
+            view.selectAll(nil)
+            if view.selectedRange != NSRange(location: 0, length: count) {
+                view.selectedRange = NSRange(location: 0, length: count)
+            }
         }
         Store.write(PadSelection.Reply(token: request.token, length: count, caret: caret), PadSelection.replyKey)
     }

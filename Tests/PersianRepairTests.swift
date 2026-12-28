@@ -35,7 +35,7 @@ final class PersianRepairTests: XCTestCase {
             ("اینبرنامه", "این برنامه"), ("اینیک", "این یک"), ("دوستتدارم", "دوستت دارم"),
             ("کیبوردفارسی", "کیبورد فارسی"), ("امروزهوا", "امروز هوا"),
             ("خواهشمیکنم", "خواهش می‌کنم"), ("منمیخوام", "من می‌خوام"), ("خیلیوقتها", "خیلی وقت‌ها"),
-            ("برنامهجدید", "برنامه جدید"), ("انتخابمتن", "انتخاب متن"),
+            ("برنامهجدید", "برنامه جدید"), ("انتخابمتن", "انتخاب متن"), ("انهاباید", "آنها باید"),
         ] {
             let lex = Self.lex
             let edit = try XCTUnwrap(lex.spaceEdit(before: "قبلاً " + joined, after: "!", enabled: true), joined)
@@ -107,5 +107,29 @@ final class PersianRepairTests: XCTestCase {
         XCTAssertEqual(lex.spaceEdit(before: "دوکلمه", after: nil, enabled: true)?.replacement, "دو کلمه ")
         XCTAssertTrue(Self.lex.nextWords(after: "یکی ").contains("از"))
         XCTAssertTrue(Self.lex.suggestions("بی", previous: "خیلی").contains("بیشتر"))
+    }
+
+    func testPersianShortWordsSoundsAndTitles() {
+        for (input, expected) in [
+            ("ایا", "آیا"), ("ملا", "مثلا"), ("غط", "غلط"), ("همچنن", "همچنین"), ("ازافه", "اضافه"),
+        ] {
+            for lex in [Self.lex, Lexicon(language: .persian)] {
+                XCTAssertEqual(
+                    lex.spaceEdit(before: input, after: nil, enabled: true)?.replacement, expected + " ", input)
+                XCTAssertEqual(lex.suggestions(input).first, expected)
+                XCTAssertNil(lex.spaceEdit(before: input, after: nil, enabled: false))
+                XCTAssertNil(lex.spaceEdit(before: "@" + input, after: nil, enabled: true))
+            }
+        }
+        let custom = Lexicon(language: .persian, personal: "ملا غط")
+        XCTAssertNil(custom.spaceEdit(before: "ملا", after: nil, enabled: true))
+        XCTAssertNil(custom.spaceEdit(before: "غط", after: nil, enabled: true))
+        XCTAssertNil(Self.lex.spaceEdit(before: "جناب ملا", after: nil, enabled: true))
+        XCTAssertNil(Self.lex.spaceEdit(before: "ملا", after: " صدرا", enabled: true))
+        let synthetic = Lexicon(language: .persian, context: PersianContext("آرزو\t95\nصورت\t95\nساعت\t95\n"))
+        for (input, expected) in [("ارزو", "آرزو"), ("ثورت", "صورت"), ("سعت", "ساعت")] {
+            XCTAssertEqual(
+                synthetic.spaceEdit(before: input, after: nil, enabled: true)?.replacement, expected + " ", input)
+        }
     }
 }

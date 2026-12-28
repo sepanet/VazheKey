@@ -102,7 +102,34 @@ struct FieldEditor {
         return value
     }
 
+    // Some hosts ignore long jumps, especially across paragraphs. If the
+    // original move was ignored, retry in smaller grapheme-safe steps using
+    // only the visible side of the cursor. Never retry a changed selection.
     private func shifted(_ old: EditAnchor, by offset: Int, probing: Bool = false) async throws -> EditAnchor {
+        do { return try await singleMove(old, by: offset, probing: probing) } catch FieldFailure.limited {
+            guard !probing, abs(offset) > 1, try current(old.document).matches(old) else { throw FieldFailure.limited }
+            let direction = offset > 0 ? 1 : -1
+            var remaining = abs(offset)
+            var cursor = old
+            for _ in 0..<256 {
+                try Task.checkCancellation()
+                let visible = direction > 0 ? cursor.right : cursor.left
+                var piece = direction > 0 ? visible.prefix(8) : visible.suffix(8)
+                while piece.utf16.count > remaining || piece.utf16.count == abs(offset) {
+                    if direction > 0 { piece = piece.dropLast() } else { piece = piece.dropFirst() }
+                }
+                guard !piece.isEmpty || visible.isEmpty else { throw FieldFailure.limited }
+                let units = max(1, piece.utf16.count)
+                guard units <= remaining, units < abs(offset) else { throw FieldFailure.limited }
+                cursor = try await singleMove(cursor, by: direction * units, probing: false)
+                remaining -= units
+                if remaining == 0 { return cursor }
+            }
+            throw FieldFailure.limited
+        }
+    }
+
+    private func singleMove(_ old: EditAnchor, by offset: Int, probing: Bool) async throws -> EditAnchor {
         guard offset != 0 else { return old }
         guard try current(old.document).matches(old) else { throw FieldFailure.changed }
         move(offset)
@@ -130,7 +157,15 @@ struct FieldEditor {
         do {
             for _ in 0..<160 {
                 try Task.checkCancellation()
-                let fragment = forward ? cursor.right : cursor.left
+                var fragment = forward ? cursor.right : cursor.left
+                // Some editors include the line break only before the caret.
+                // Cross it separately so the opposite window can omit it.
+                if forward, let i = fragment.firstIndex(where: \.isNewline) {
+                    fragment = i == fragment.startIndex ? String(fragment.prefix(1)) : String(fragment[..<i])
+                } else if !forward, let i = fragment.lastIndex(where: \.isNewline) {
+                    let next = fragment.index(after: i)
+                    fragment = next == fragment.endIndex ? String(fragment.suffix(1)) : String(fragment[next...])
+                }
                 if fragment.isEmpty {
                     // A paragraph-only proxy reports an empty window at each line
                     // break. Probe a single UTF-16 unit before accepting the edge.
@@ -165,10 +200,11 @@ struct FieldEditor {
                 guard !fragment.contains("\u{fffc}") else { throw FieldFailure.limited }
                 let next = try await shifted(cursor, by: (forward ? 1 : -1) * fragment.utf16.count)
                 let mirror = forward ? next.left : next.right
-                guard !mirror.isEmpty,
+                let observed =
                     forward
-                        ? (mirror.hasSuffix(fragment) || fragment.hasSuffix(mirror))
-                        : (mirror.hasPrefix(fragment) || fragment.hasPrefix(mirror))
+                    ? (mirror.hasSuffix(fragment) || fragment.hasSuffix(mirror))
+                    : (mirror.hasPrefix(fragment) || fragment.hasPrefix(mirror))
+                guard mirror.isEmpty ? fragment.first?.isNewline == true : observed
                 else { throw FieldFailure.limited }
                 accumulated = forward ? accumulated + fragment : fragment + accumulated
                 cursor = next

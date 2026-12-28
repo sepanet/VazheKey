@@ -121,6 +121,10 @@ struct Lexicon {
             "ممنونن": "ممنون", "تس": "تست", "سلان": "سلام", "سللم": "سلام",
             "متشکزم": "متشکرم", "ببخشبد": "ببخشید", "خاهش": "خواهش", "خاهیم": "خواهیم",
             "لطفن": "لطفاً", "مرصی": "مرسی",
+            "ایا": "آیا", "غط": "غلط", "همچنن": "همچنین", "ازافه": "اضافه",
+            "انها": "آنها", "اینترت": "اینترنت", "مساله": "مسئله",
+            "مخصوس": "مخصوص", "اصلاخ": "اصلاح", "تشکرر": "تشکر", "متشکرر": "متشکر",
+            "حتماا": "حتما", "مرسیی": "مرسی", "خاهشا": "خواهشاً", "ممننم": "ممنونم",
             "متاسفانه": "متأسفانه", "مسول": "مسئول", "تایب": "تایپ",
         ],
         "en": [
@@ -159,6 +163,13 @@ struct Lexicon {
         guard enabled, after?.first?.isLetter != true, after?.first?.isNumber != true else { return nil }
         let word = Writing.token(before)
         guard !word.isEmpty else { return nil }
+        if language.id == "fa", word == "ملا", let after,
+            ["صدرا", "ناصر", "نصرالدین", "محمد", "علی"].contains(where: {
+                after.trimmingCharacters(in: .whitespaces).hasPrefix($0)
+            })
+        {
+            return nil
+        }
         let chunk = before.suffix(128).reversed().prefix { !$0.isWhitespace }
         guard !chunk.contains(where: { $0.isNumber || "@/#_:.\\-".contains($0) }),
             let best = choices(word, previous: Writing.previousWord(before, token: word)).first,

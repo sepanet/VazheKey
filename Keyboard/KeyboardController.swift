@@ -76,6 +76,8 @@ final class Board: ObservableObject {
     @Published var pendingMic = false
     @Published var launch: MicLaunch?
     @Published var focus: EditAnchor?
+    @Published var preparedRange: AutomaticSelection?
+    var preparingRange: Task<Void, Never>?
     @Published var documentEdits: DocumentEdits?
     private var focusUpdate: Task<Void, Never>?
     private var loadedHistory: UUID?
@@ -114,6 +116,7 @@ final class Board: ObservableObject {
     }
 
     func reset() {
+        stopPreparingRange()
         nextAt = nil
         undoneAt = nil
         leaveMic()
@@ -421,6 +424,7 @@ final class Board: ObservableObject {
     }
 
     func open(_ item: Pane) {
+        if pane == .edit { stopPreparingRange() }
         if pane == .voice {
             cancelLaunch()
             leaveMic()
@@ -452,6 +456,7 @@ final class Board: ObservableObject {
         default: break
         }
         refresh()
+        if pane == .edit { prepareRange() }
     }
 
     func editAnchor(_ proxy: any UITextDocumentProxy) -> EditAnchor {

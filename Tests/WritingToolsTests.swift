@@ -11,6 +11,8 @@ private final class HostField {
     var window = 6
     var paragraphOnly = false
     var blocksMotion = false
+    var maxJump = Int.max
+    var includesBreakBefore = false
     var secure = false
     var deletes = 0
 
@@ -25,7 +27,8 @@ private final class HostField {
         let after = String(text[span.upperBound...].prefix(window))
         return EditAnchor(
             document: id, selected: String(text[span]),
-            before: paragraphOnly ? before.components(separatedBy: "\n").last : before,
+            before: includesBreakBefore && before.hasSuffix("\n")
+                ? "\n" : paragraphOnly ? before.components(separatedBy: "\n").last : before,
             after: paragraphOnly ? after.components(separatedBy: "\n").first : after)
     }
 
@@ -33,7 +36,7 @@ private final class HostField {
         FieldEditor(
             read: { self.snapshot },
             move: { step in
-                guard !self.blocksMotion else { return }
+                guard !self.blocksMotion, abs(step) <= self.maxJump else { return }
                 self.range = NSRange(
                     location: min(self.text.utf16.count, max(0, self.range.location + step)), length: 0)
             },
@@ -462,5 +465,22 @@ final class WritingToolsTests: XCTestCase {
         for _ in 0..<10 { edits.commit(.undo) }
         XCTAssertFalse(edits.canUndo)
         XCTAssertEqual(edits.next(.redo), 5)
+    }
+
+    @MainActor
+    func testAsymmetricNewlineWindowsAndLimitedCursorJumps() async throws {
+        let start = "یک متن با سه خط\nیک پرسش؟\nسطر آخر"
+        let field = HostField(start, "", "")
+        field.window = 64
+        field.maxJump = 8
+        field.paragraphOnly = true
+        field.includesBreakBefore = true
+        let original = field.range
+        let editor = field.editor
+        let source = try await editor.capture()
+        XCTAssertEqual(source.text, start)
+        XCTAssertEqual(field.range, original)
+        _ = try await editor.apply("یک\nدو؟\nسه", to: source)
+        XCTAssertEqual(field.text, "یک\nدو؟\nسه")
     }
 }

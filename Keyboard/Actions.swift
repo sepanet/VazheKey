@@ -4,7 +4,7 @@ struct Actions: View {
     @ObservedObject var board: Board
 
     var body: some View {
-        let field = board.focus
+        let field = board.editOrigin(board.focus)
         let selected = field?.selected ?? ""
         let sample = selected.isEmpty ? (field?.left ?? "") + (field?.right ?? "") : selected
         WritingTools(
@@ -29,15 +29,64 @@ extension Board {
             insert: { [weak self] in self?.proxy?.insertText($0) })
     }
 
+    // Select on opening AI, before choosing a tool. Only our own active
+    // editor cooperates. Never move a third-party caret just to show a menu.
+    func prepareRange() {
+        guard full, let origin = fieldEditor.read(), origin.selected.isEmpty,
+            PadSelection.session != nil
+        else { return }
+        preparingRange = Task { [weak self] in
+            guard let self, !Task.isCancelled, self.pane == .edit else { return }
+            let editor = self.fieldEditor
+            guard let now = editor.read(), origin.matches(now) else { return }
+            guard let selection = try? await PadSelection.select(in: editor, from: now) else { return }
+            guard !Task.isCancelled, self.pane == .edit else {
+                selection.restore()
+                return
+            }
+            self.preparedRange = selection
+            self.refresh()
+        }
+    }
+
+    func stopPreparingRange() {
+        preparingRange?.cancel()
+        preparingRange = nil
+        preparedRange?.restore()
+        preparedRange = nil
+    }
+
+    func editOrigin(_ anchor: EditAnchor?) -> EditAnchor? {
+        guard let anchor, let preparedRange, preparedRange.range.origin.matches(anchor) else { return anchor }
+        return preparedRange.source.origin
+    }
+
+    private func takeRange(_ anchor: EditAnchor) -> AutomaticSelection? {
+        defer {
+            preparedRange = nil
+            preparingRange = nil
+        }
+        guard let preparedRange, preparedRange.range.origin.matches(anchor) else { return nil }
+        return preparedRange
+    }
+
     func edit(_ plan: EditingPlan) async throws {
         defer { refresh() }
         let editor = fieldEditor
         let initialPane = pane
-        guard let current = editor.read() else { throw FieldFailure.protected }
-        if let focus, focus.document != current.document || focus.selected != current.selected {
+        await preparingRange?.value
+        try Task.checkCancellation()
+        guard let live = editor.read() else { throw FieldFailure.protected }
+        guard pane == .edit, focus == nil || focus?.document == live.document else { throw FieldFailure.changed }
+        // A selection notification may be one run loop behind the live proxy.
+        // Snapshot the live selection for this tap, then revalidate on apply.
+        if let focus, !focus.selected.isEmpty, live.selected.isEmpty, editOrigin(focus)?.selected.isEmpty == false {
+            // Never silently expand a highlighted excerpt into an online whole-document edit.
             throw FieldFailure.changed
         }
-        let automatic = try await PadSelection.select(in: editor, from: current)
+        let current = editOrigin(live) ?? live
+        var automatic = takeRange(live)
+        if automatic == nil { automatic = try await PadSelection.select(in: editor, from: live) }
         var inserted = false
         defer { if !inserted { automatic?.restore() } }
         let source: FieldSource
@@ -65,14 +114,18 @@ extension Board {
 
     func replay(_ step: EditStep) async throws {
         defer { refresh() }
-        guard var cache = documentEdits, let item = cache.changes.next(step),
-            cache.available(step, at: fieldEditor.read())
+        await preparingRange?.value
+        try Task.checkCancellation()
+        guard pane == .edit, var cache = documentEdits, let item = cache.changes.next(step),
+            let live = fieldEditor.read(), cache.available(step, at: editOrigin(live))
         else { throw FieldFailure.changed }
         let editor = fieldEditor
         let restored: EditAnchor
-        if item.source.whole, let start = editor.read(),
-            let selection = try await PadSelection.select(in: editor, from: start)
-        {
+        var selection = takeRange(live)
+        if selection == nil, item.source.whole {
+            selection = try await PadSelection.select(in: editor, from: live)
+        }
+        if let selection, item.source.whole {
             do {
                 let expected = step == .undo ? item.result : item.source.text
                 guard selection.source.text.utf8.elementsEqual(expected.utf8) else { throw FieldFailure.changed }
@@ -82,6 +135,13 @@ extension Board {
                 throw error
             }
         } else {
+            if let selection {
+                selection.restore()
+                for _ in 0..<32 {
+                    if let anchor = editor.read(), selection.source.origin.matches(anchor) { break }
+                    try await Task.sleep(nanoseconds: 20_000_000)
+                }
+            }
             restored = try await editor.replay(item, step: step, at: cache.position)
         }
         guard !Task.isCancelled, pane == .edit else { return }

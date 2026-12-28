@@ -31,10 +31,16 @@ struct PadSelection: Codable {
         guard Store.write(request, requestKey) else { return nil }
         var pending = true
         defer { if pending { request.sendRestore() } }
-        for _ in 0..<32 {
+        for attempt in 0..<40 {
             try await Task.sleep(nanoseconds: 20_000_000)
             guard let now = editor.read(), now.document == start.document else { throw FieldFailure.changed }
-            guard let reply: Reply = Store.read(replyKey, fallback: nil), reply.token == request.token else { continue }
+            guard let reply: Reply = Store.read(replyKey, fallback: nil), reply.token == request.token else {
+                // App focus and the directory observer can resume a few frames apart.
+                if attempt == 8, Self.session == request.session, start.matches(now) {
+                    Store.write(request, requestKey)
+                }
+                continue
+            }
             if reply.length == 0 { throw EditError.empty }
             if reply.length < 0 { throw EditError.large }
             if now.selected.isEmpty { continue }

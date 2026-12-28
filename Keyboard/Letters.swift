@@ -9,6 +9,8 @@ struct Letters: View {
     let values: [[String]]
     let hasShift: Bool
     @State private var keyCenter: CGPoint?
+    @State private var released: (text: String, center: CGPoint)?
+    @State private var hidePreview: Task<Void, Never>?
     private var inset: CGFloat {
         board.fa && board.prefs.layout == .compact ? 1.5 : 2.5
     }
@@ -63,9 +65,9 @@ struct Letters: View {
             .overlay {
                 if let strip {
                     popover(strip, height: height)
-                } else if let center = keyCenter, !board.cursorMode {
+                } else if let center = keyCenter ?? released?.center, !board.cursorMode {
                     let bubble = metrics.previewHeight
-                    KeyPreview(text: pressed, height: bubble, regular: regular)
+                    KeyPreview(text: released?.text ?? pressed, height: bubble, regular: regular)
                         .position(
                             x: min(geo.size.width - 22, max(22, center.x)), y: center.y - height / 2 - bubble / 2 - 4)
                 } else if trail.count > 1 {
@@ -78,7 +80,10 @@ struct Letters: View {
                 }
             }
             .onChange(of: touching) { _, active in if !active { reset() } }
-            .onDisappear { reset() }
+            .onDisappear {
+                reset()
+                clearPreview()
+            }
         }
     }
 
@@ -92,11 +97,12 @@ struct Letters: View {
                 for: letter, row: row, index: index, language: board.language.id,
                 persianDigits: board.prefs.usePersianDigits)
         return Text(board.cursorMode ? "" : letter)
-            .font(.system(size: min(22, height * 0.68)))
+            .font(.system(size: min(24, height * 0.74)))
+            .lineLimit(1).minimumScaleFactor(0.75)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .topTrailing) {
                 if let hint = options.first, !board.cursorMode && height >= 31 {
-                    Text(hint).font(.system(size: 9)).foregroundStyle(.secondary)
+                    Text(hint).font(.system(size: 10)).foregroundStyle(.secondary)
                         .padding(.trailing, 3).padding(.top, 1)
                 }
             }
@@ -119,7 +125,7 @@ struct Letters: View {
         return HStack(spacing: 0) {
             ForEach(strip.labels.indices, id: \.self) { i in
                 Text(strip.labels[i])
-                    .font(.system(size: h * 0.63, weight: .medium))
+                    .font(.system(size: h * 0.68, weight: .medium))
                     .foregroundStyle(highlight == i ? Color.white : Color.primary)
                     .frame(width: strip.slot, height: h)
                     .background(highlight == i ? Color.lagoon : Color.clear, in: RoundedRectangle(cornerRadius: 8))
@@ -139,6 +145,7 @@ struct Letters: View {
             .updating($touching) { _, isDown, _ in isDown = true }
             .onChanged { value in
                 if pressed.isEmpty {
+                    clearPreview()
                     pressed = letter
                     keyCenter = center
                     trail = [value.startLocation]
@@ -191,9 +198,24 @@ struct Letters: View {
                     }
                     board.swipe(path)
                 } else if Glide.distance(value.startLocation, value.location) < 24 {
+                    // SwiftUI can coalesce touch-down and release into one frame.
+                    // Keep the bubble, never the gesture, alive for a quick tap.
+                    clearPreview()
+                    released = (letter, center)
+                    hidePreview = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 115_000_000)
+                        guard !Task.isCancelled else { return }
+                        released = nil
+                    }
                     insert(letter)
                 }
             }
+    }
+
+    private func clearPreview() {
+        hidePreview?.cancel()
+        hidePreview = nil
+        released = nil
     }
 
     private func insert(_ letter: String) {

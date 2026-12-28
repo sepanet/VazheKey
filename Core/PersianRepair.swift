@@ -35,7 +35,11 @@ extension Lexicon {
     private func spelling(_ word: String) -> String? {
         if familiar(word) { return word }
         if let joined = context.withJoiner(word) { return joined }
-        if word.hasPrefix("می") || word.hasPrefix("نمی"), let fixed = correction(word) { return fixed }
+        if word.hasPrefix("می") || word.hasPrefix("نمی") || word == "انها" || word == "ایا",
+            let fixed = correction(word)
+        {
+            return fixed
+        }
         if word.hasSuffix("ها"), word.count >= 5 {
             let base = String(word.dropLast(2))
             if common(base) { return base + "‌ها" }
@@ -80,15 +84,26 @@ extension Lexicon {
         return result
     }
 
+    private static let soundGroups: [Character: Set<Character>] = {
+        var groups = [Character: Set<Character>]()
+        for letters in ["آا", "زضظذ", "صسث", "تط", "حه", "غق"] {
+            for c in letters { groups[c] = Set(letters).subtracting([c]) }
+        }
+        return groups
+    }()
+
     // Try only edits within one touch. Insertions at the end of the token
     // are left to completions, so a partially typed word is never expanded.
     private func typoCandidates(_ letters: [Character], previous: String) -> [Option] {
-        guard (4...16).contains(letters.count) else { return [] }
+        guard (3...16).contains(letters.count) else { return [] }
         var best: [String: Double] = [:]
-        func offer(_ value: [Character], _ weight: Double) {
+        func offer(_ value: [Character], _ weight: Double, needsContext: Bool = false) {
             let word = String(value)
             guard familiar(word) else { return }
-            let score = weight + frequency(word) + association(previous, word)
+            let link = association(previous, word)
+            if needsContext && link == 0 { return }
+            if letters.count < 5 && !common(word) && link == 0 { return }
+            let score = weight + frequency(word) + link
             best[word] = max(best[word] ?? 0, score)
         }
         let alphabet = Array(grid.rows.joined())
@@ -100,17 +115,22 @@ extension Lexicon {
                 } else {
                     swapped.swapAt(i, i - 1)
                 }
-                offer(swapped, 6.6)
+                offer(swapped, 6.6, needsContext: letters.count == 3)
             }
-            guard letters.count >= 5 else { continue }
+            for sound in Self.soundGroups[letters[i]] ?? [] {
+                var alternative = letters
+                alternative[i] = sound
+                offer(alternative, i == 0 && sound == "آ" ? 6.4 : 5.55)
+            }
             // Never strip a possible negative prefix, possessive, or verb ending.
-            if i > 0 && i < letters.count - 1 {
+            if letters.count >= 5 && i > 0 && i < letters.count - 1 {
                 var shorter = letters
                 shorter.remove(at: i)
                 offer(shorter, 4.9)
             }
             for letter in alphabet {
-                if letter != letters[i], let a = grid.positions[letters[i]], let b = grid.positions[letter],
+                if letters.count >= 4, letter != letters[i], let a = grid.positions[letters[i]],
+                    let b = grid.positions[letter],
                     Glide.distance(a, b) <= 1.55
                 {
                     var neighbor = letters
@@ -123,15 +143,19 @@ extension Lexicon {
                         offer(Array(plural), 5.1)
                     }
                 }
+                if letters.count < 5 && i == 0 { continue }
                 var longer = letters
                 longer.insert(letter, at: i)
-                offer(longer, 5.0)
+                offer(longer, letters.count < 5 ? 5.8 : 5.0)
             }
         }
         return best.map { word, score in
             Option(
                 text: word, score: score,
-                eligible: score >= 6.5 || common(word) || (known.contains(word) && context.isEmpty))
+                eligible: letters.count < 5
+                    ? score >= 6.5
+                        && (association(previous, word) > 0 || context.count(word) >= 30 || favorites.contains(word))
+                    : score >= 6.5 || common(word) || (known.contains(word) && context.isEmpty))
         }
     }
 
@@ -140,6 +164,11 @@ extension Lexicon {
         let word = token.replacingOccurrences(of: "ي", with: "ی").replacingOccurrences(of: "ك", with: "ک")
         guard !protected.contains(word) else { return [] }
         func direct(_ text: String) -> [RepairChoice] { [RepairChoice(text: text, automatic: true)] }
+        if word.count <= 4 && protected.contains(where: { $0.hasPrefix(word) }) { return [] }
+        if word == "ملا" {
+            let title = ["جناب", "حضرت", "آقای", "شیخ", "میرزا", "یک", "آن", "این"].contains(previous)
+            return [RepairChoice(text: "مثلا", automatic: !title)]
+        }
         if let fixed = correction(word) { return direct(fixed) }
         if known.contains(word) || context.count(word) > 0 {
             return word == token ? [] : direct(word)

@@ -69,6 +69,9 @@ struct EditingPlan: Equatable {
         try Task.checkCancellation()
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw EditError.empty }
         guard text.count <= 8000, text.utf8.count <= 48000 else { throw EditError.large }
+        if action.preserveContent, !target.isEmpty {
+            try TranslationSegments.validate(source: source, result: text)
+        }
         guard source != text else { throw EditError.unchanged }
         return text
     }

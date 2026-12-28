@@ -281,7 +281,7 @@ struct Keys: View {
             Group {
                 if icon { Image(systemName: title) } else { Text(title).lineLimit(1).minimumScaleFactor(0.5) }
             }
-            .font(.system(size: special || title.count > 1 ? 15 : 21))
+            .font(.system(size: special || title.count > 1 ? 16 : 23))
             .foregroundStyle(actionKey ? Color.white : Color.primary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(actionKey ? Color.lagoon : (special ? control : regular), in: RoundedRectangle(cornerRadius: 7))
@@ -295,12 +295,23 @@ struct Keys: View {
 private struct KeyPress: ButtonStyle {
     let preview: String?
     let regular: Color
+    @State private var linger = false
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.opacity(configuration.isPressed ? 0.55 : 1).overlay(alignment: .top) {
-            if let preview, configuration.isPressed {
-                KeyPreview(text: preview, height: 36, regular: regular).offset(y: -40)
+        configuration.label.opacity(configuration.isPressed ? 0.55 : 1)
+            .task(id: configuration.isPressed) {
+                guard preview != nil else { return }
+                if configuration.isPressed {
+                    linger = true
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 115_000_000)
+                if !Task.isCancelled { linger = false }
             }
-        }
+            .overlay(alignment: .top) {
+                if let preview, configuration.isPressed || linger {
+                    KeyPreview(text: preview, height: 36, regular: regular).offset(y: -40)
+                }
+            }
     }
 }
 

@@ -25,10 +25,11 @@ enum EditorService {
         throw EditError.unavailable
     }
 
-    static func remote(_ engine: Engine, _ text: String, _ prompt: String) async throws -> String {
+    static func remote(_ engine: Engine, _ text: String, _ prompt: String, segmented: Bool) async throws -> String {
         let key = try Vault.key(engine.id)
         guard !key.isEmpty || engine.endpoint != Engine.openAIChat else { throw EditError.key }
-        let request = try Provider.request(engine: engine, key: key, text: text, prompt: prompt)
+        let segments = segmented ? TranslationSegments(source: text, engine: engine) : nil
+        let request = try Provider.request(engine: engine, key: key, text: text, prompt: prompt, segments: segments)
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.httpCookieStorage = nil
@@ -44,7 +45,8 @@ enum EditorService {
             guard data.count < 512_000 else { throw EditError.large }
             data.append(byte)
         }
-        return try Provider.parse(data, kind: engine.kind)
+        let output = try Provider.parse(data, kind: engine.kind)
+        return try segments?.assemble(output) ?? output
     }
 }
 
@@ -52,6 +54,10 @@ extension EditingPlan {
     func process(_ source: String, allowed: Bool, persian: Bool) async throws -> String {
         try await execute(
             source: source, canConnect: allowed, persian: persian,
-            onDevice: EditorService.apple, remote: EditorService.remote)
+            onDevice: EditorService.apple,
+            remote: { engine, text, prompt in
+                try await EditorService.remote(
+                    engine, text, prompt, segmented: action.preserveContent && !target.isEmpty)
+            })
     }
 }
