@@ -12,7 +12,7 @@ struct Actions: View {
             canUndo: board.documentEdits?.available(.undo, at: field) == true,
             canRedo: board.documentEdits?.available(.redo, at: field) == true,
             clipboard: { board.open(.clips) }, clearHistory: board.clearHistory,
-            run: board.edit, history: board.replay
+            run: board.edit, history: board.replay, scopeLabel: board.scopeLabel
         )
     }
 }
@@ -29,27 +29,62 @@ extension Board {
             insert: { [weak self] in self?.proxy?.insertText($0) })
     }
 
-    // Select on opening AI, before choosing a tool. Only our own active
-    // editor cooperates. Never move a third-party caret just to show a menu.
+    var scopeLabel: String {
+        if readingField { return "خواندن متن…" }
+        guard let focus else { return "کادر در دسترس نیست" }
+        if let preparedRange, preparedRange.range.origin.matches(focus) {
+            return "کل متن · \(preparedRange.source.text.count) نویسه"
+        }
+        if !focus.selected.isEmpty { return "بخش انتخابی · \(focus.selected.count) نویسه" }
+        if let fieldSummary, fieldSummary.origin.matches(focus) {
+            return "کل متن · \(fieldSummary.count) نویسه"
+        }
+        return "بررسی هنگام اجرا"
+    }
+
+    // The host may have filled the field before the keyboard was loaded.
+    // Probe the live proxy, independent of typing history. Never upload on open.
     func prepareRange() {
-        guard full, let origin = fieldEditor.read(), origin.selected.isEmpty,
-            PadSelection.session != nil
-        else { return }
+        let id = UUID()
+        preparationID = id
+        readingField = true
         preparingRange = Task { [weak self] in
-            guard let self, !Task.isCancelled, self.pane == .edit else { return }
-            let editor = self.fieldEditor
-            guard let now = editor.read(), origin.matches(now) else { return }
-            guard let selection = try? await PadSelection.select(in: editor, from: now) else { return }
-            guard !Task.isCancelled, self.pane == .edit else {
-                selection.restore()
-                return
+            guard let self, self.preparationID == id else { return }
+            defer {
+                if self.preparationID == id {
+                    self.readingField = false
+                    self.refresh()
+                }
             }
-            self.preparedRange = selection
-            self.refresh()
+            let editor = self.fieldEditor
+            guard let now = try? await editor.settledAnchor(), !Task.isCancelled,
+                self.pane == .edit, now.selected.isEmpty,
+                self.focus == nil || self.focus?.document == now.document
+            else { return }
+            if self.full, PadSelection.session != nil {
+                do {
+                    if let selection = try await PadSelection.select(in: editor, from: now) {
+                        guard !Task.isCancelled, self.pane == .edit else {
+                            selection.restore()
+                            return
+                        }
+                        self.preparedRange = selection
+                        return
+                    }
+                } catch { return }
+            }
+            guard let anchor = editor.read(), now.matches(anchor),
+                let source = try? await editor.capture(), !Task.isCancelled, self.pane == .edit,
+                source.whole, now.matches(source.origin)
+            else { return }
+            self.fieldSummary = (source.origin, source.text.count)
         }
     }
 
     func stopPreparingRange() {
+        preparationID = UUID()
+        readingField = false
+        fieldSummary = nil
         preparingRange?.cancel()
         preparingRange = nil
         preparedRange?.restore()
@@ -95,12 +130,14 @@ extension Board {
         guard pane == initialPane, current.document == source.origin.document,
             current.selected == source.origin.selected
         else { throw CancellationError() }
+        if source.whole { fieldSummary = (source.origin, source.text.count) }
         let value = try await plan.process(source.text, allowed: owner?.hasFullAccess == true, persian: fa)
         try Task.checkCancellation()
         guard pane == initialPane else { throw CancellationError() }
         let position = try await editor.apply(value, to: automatic?.range ?? source)
         inserted = true
         guard pane == initialPane, !Task.isCancelled else { return }
+        fieldSummary = source.whole ? (position, value.count) : nil
         var cache = documentEdits ?? DocumentEdits(position: position, changes: EditHistory())
         if cache.position.document != position.document {
             cache.changes = EditHistory()
@@ -145,6 +182,7 @@ extension Board {
             restored = try await editor.replay(item, step: step, at: cache.position)
         }
         guard !Task.isCancelled, pane == .edit else { return }
+        fieldSummary = item.source.whole ? (restored, step == .undo ? item.source.text.count : item.result.count) : nil
         cache.changes.commit(step)
         cache.position = restored
         try remember(cache)

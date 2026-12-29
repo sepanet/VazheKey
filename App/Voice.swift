@@ -101,17 +101,28 @@ final class Voice: ObservableObject {
     func takeRequest(_ prefs: Preferences) -> Bool {
         guard UIApplication.shared.applicationState == .active, let item = Store.launch else { return false }
         Store.remove("mic-launch")
+        MicAlert.clear()
         guard requestedID != item.id, item.valid(for: prefs.speechServer, at: Date()) else { return false }
         requestedID = item.id
         guard phase == .idle else {
-            if mic == nil { message = "ابتدا کار فعلی را تمام کنید و دوباره میکروفون کیبورد را بزنید." }
+            if mic == nil {
+                message = "ابتدا کار فعلی را تمام کنید و دوباره میکروفون کیبورد را بزنید."
+                Store.write(MicFeedback(request: item.id, message: message), "mic-feedback")
+            }
             return false
         }
         guard prefs.speechServer != nil || ready else {
             message = "برای اولین ضبط، یک سرویس گفتار انتخاب کنید یا مدل آفلاین بگیرید."
+            Store.write(MicFeedback(request: item.id, message: message), "mic-feedback")
             return true
         }
-        Task { await start(keyboard: true, server: prefs.speechServer, request: item) }
+        Task {
+            await start(keyboard: true, server: prefs.speechServer, request: item)
+            if mic == nil {
+                let reason = message.isEmpty ? "ضبط شروع نشد. دوباره میکروفون را بزنید." : message
+                Store.write(MicFeedback(request: item.id, message: reason), "mic-feedback")
+            }
+        }
         return true
     }
 

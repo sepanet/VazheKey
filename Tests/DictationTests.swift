@@ -6,6 +6,29 @@ final class DictationTests: XCTestCase {
     let server = SpeechServer(
         name: "demo", endpoint: "https://speech.example.com/v1/audio/transcriptions", model: "whisper-large-v3")
 
+    func testKeyboardMicTapRoutesFreshStaleAndProtectedSessions() {
+        let now = Date()
+        var status = MicStatus(updated: now)
+        func route(_ state: MicStatus?, full: Bool = true, secure: Bool = false, pending: Bool = false) -> MicTap {
+            MicTap.route(full: full, secure: secure, status: state, pending: pending, now: now)
+        }
+        XCTAssertEqual(route(nil), .requestApp)
+        XCTAssertEqual(route(status, secure: true), .protected)
+        XCTAssertEqual(route(status, full: false), .needAccess)
+        XCTAssertEqual(route(status, pending: true), .wait)
+        XCTAssertEqual(route(status), .record)
+        status.state = .paused
+        XCTAssertEqual(route(status), .resume)
+        status.seconds = 300
+        XCTAssertEqual(route(status), .showControls)
+        for state in [MicStatus.State.recording, .processing, .result, .failed] {
+            status.state = state
+            XCTAssertEqual(route(status), .showControls)
+        }
+        status.updated = now.addingTimeInterval(-5)
+        XCTAssertEqual(route(status), .requestApp)
+    }
+
     func testPreferencesFromFirstBuildSurvive() throws {
         var old = Preferences()
         old.correction = true

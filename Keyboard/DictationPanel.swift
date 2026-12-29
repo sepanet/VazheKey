@@ -38,6 +38,12 @@ struct DictationPanel: View {
                             .font(.title3.monospacedDigit().bold()).environment(\.layoutDirection, .leftToRight)
                     }
                 }
+                if board.pendingMic {
+                    HStack {
+                        ProgressView()
+                        Text("در انتظار پاسخ VazheKey…").font(.caption)
+                    }
+                }
                 if !board.notice.isEmpty { Text(board.notice).font(.caption).foregroundStyle(.red) }
                 HStack(spacing: 10) {
                     if mic.state != .ready {
@@ -67,17 +73,34 @@ struct DictationPanel: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 9) {
                         if let launch = board.launch {
-                            Label("VazheKey را باز کنید", systemImage: "mic.fill").font(.headline)
+                            TimelineView(.periodic(from: launch.issued, by: 1)) { context in
+                                let left = max(
+                                    0, Int(ceil(MicLaunch.lifetime - context.date.timeIntervalSince(launch.issued))))
+                                HStack {
+                                    Label("VazheKey را باز کنید", systemImage: "mic.fill").font(.headline)
+                                    Spacer()
+                                    Text("\(left) ثانیه").font(.caption.monospacedDigit())
+                                }
+                            }
+                            if board.alertOffered {
+                                Label("روی اعلان بزنید یا خود برنامه را باز کنید.", systemImage: "bell.fill")
+                            } else if Store.settings.dictationAlerts != true {
+                                Text(
+                                    "برای میان‌بر، در تنظیمات گفتار VazheKey «اعلان باز کردن اپ برای دیکته» را روشن کنید."
+                                ).font(.caption)
+                            }
                             Text(
                                 launch.server?.live == true
                                     ? "با باز شدن برنامه، ضبط و ارسال زنده به OpenAI خودکار شروع می‌شود. سپس برگردید."
                                     : "ضبط خودکار شروع می‌شود. برای دیدن کنترل‌ها به اینجا برگردید.")
                             Button("لغو درخواست ضبط", role: .destructive) { board.cancelLaunch() }
                         } else {
-                            Text(
-                                board.full
-                                    ? "برای ضبط تازه، میکروفون را دوباره بزنید."
-                                    : "برای ضبط از کیبورد، در تنظیمات آیفون Allow Full Access را روشن کنید.")
+                            if board.full {
+                                action("درخواست ضبط") { board.tapMic() }
+                            } else {
+                                Text("Settings → General → Keyboard → Keyboards → VazheKey → Allow Full Access")
+                                    .environment(\.layoutDirection, .leftToRight)
+                            }
                         }
                         if !board.notice.isEmpty { Text(board.notice).foregroundStyle(.red) }
                         if !board.voice.isEmpty {

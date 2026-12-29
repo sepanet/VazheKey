@@ -14,6 +14,8 @@ struct WritingTools: View {
     let run: (EditingPlan) async throws -> Void
     let history: (EditStep) async throws -> Void
 
+    var scopeLabel: String? = nil
+
     @State private var settings = WritingPreferences()
     @State private var picker: PickerKind?
     @State private var notice = ""
@@ -80,7 +82,7 @@ struct WritingTools: View {
             if value == .background { cancel() }
         }
         .onChange(of: sample) { _, _ in
-            notice = ""
+            if scopeLabel == nil { notice = "" }
             confirmingClear = false
         }
         .onChange(of: settings) { _, value in
@@ -104,7 +106,8 @@ struct WritingTools: View {
                     notice = ""
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(selected ? "بخش انتخابی" : "کل متن").font(.caption.bold())
+                        Text(scopeLabel ?? (selected ? "بخش انتخابی" : "کل متن")).font(.caption.bold()).lineLimit(1)
+                            .minimumScaleFactor(0.75)
                         HStack(spacing: 4) {
                             Image(systemName: engine?.remote == true ? "cloud" : "cpu")
                             Text(engineName)

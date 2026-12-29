@@ -1,5 +1,6 @@
 import Security
 import SwiftUI
+import UserNotifications
 
 extension Color {
     static let lagoon = Color(red: 0.015, green: 0.46, blue: 0.42)
@@ -120,5 +121,36 @@ extension Store {
             UserDefaults.standard.set(data, forKey: "writing-options")
         }
         if share { write(next, "writing-options") }
+    }
+}
+
+enum MicAlert {
+    static func clear() {
+        guard Store.settings.dictationAlerts == true else { return }
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [MicLaunch.alertID])
+        center.removeDeliveredNotifications(withIdentifiers: [MicLaunch.alertID])
+    }
+
+    // The user explicitly opts in from the containing app. Tapping the
+    // notification opens the app through iOS. The alert cannot start audio.
+    static func offer(_ item: MicLaunch) async -> Bool {
+        guard Store.settings.dictationAlerts == true else { return false }
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        guard settings.authorizationStatus == .authorized, settings.alertSetting == .enabled,
+            Store.launch?.id == item.id, item.valid(for: Store.settings.speechServer, at: Date())
+        else { return false }
+        let content = UNMutableNotificationContent()
+        content.title = "باز کردن VazheKey برای دیکته"
+        content.body =
+            item.server?.live == true
+            ? "برای شروع ضبط و ارسال زنده به OpenAI تا ۴۵ ثانیه روی اعلان بزنید."
+            : "برای شروع ضبط تا ۴۵ ثانیه روی اعلان بزنید."
+        do {
+            try await center.add(UNNotificationRequest(identifier: MicLaunch.alertID, content: content, trigger: nil))
+            if Store.launch == nil { clear() }
+            return true
+        } catch { return false }
     }
 }

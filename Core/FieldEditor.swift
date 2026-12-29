@@ -96,6 +96,24 @@ struct FieldEditor {
     let delete: () -> Void
     let insert: (String) -> Void
 
+    // After focus changes some hosts initially return nil or two blank windows.
+    // Accept a nonempty sample only after the next frame agrees with it.
+    func settledAnchor() async throws -> EditAnchor {
+        var previous = read()
+        for _ in 0..<18 {
+            try await Task.sleep(nanoseconds: 20_000_000)
+            let sample = read()
+            if let sample, let previous, previous.matches(sample),
+                !(sample.selected.isEmpty && sample.left.isEmpty && sample.right.isEmpty)
+            {
+                return sample
+            }
+            previous = sample
+        }
+        guard let previous else { throw FieldFailure.protected }
+        return previous
+    }
+
     private func current(_ id: UUID) throws -> EditAnchor {
         guard let value = read() else { throw FieldFailure.protected }
         guard value.document == id else { throw FieldFailure.changed }
@@ -112,7 +130,6 @@ struct FieldEditor {
             var remaining = abs(offset)
             var cursor = old
             for _ in 0..<256 {
-                try Task.checkCancellation()
                 let visible = direction > 0 ? cursor.right : cursor.left
                 var piece = direction > 0 ? visible.prefix(8) : visible.suffix(8)
                 while piece.utf16.count > remaining || piece.utf16.count == abs(offset) {
@@ -140,7 +157,9 @@ struct FieldEditor {
         if delayed {
             let limit = probing ? 12 : 32
             for attempt in 0..<limit {
-                try await Task.sleep(nanoseconds: 12_000_000)
+                // A move already sent to UIKit cannot be cancelled. Finish
+                // observing it before the walk checks cancellation and rewinds.
+                await Task { try? await Task.sleep(nanoseconds: 12_000_000) }.value
                 let sample = try current(old.document)
                 let stable = new.matches(sample) && !old.matches(sample)
                 new = sample
@@ -151,13 +170,78 @@ struct FieldEditor {
         return new
     }
 
+    // A remote editor can clamp an offset to a shorter distance. Reconcile
+    // both sides of the caret before counting any characters as traversed.
+    // Always consume complete graphemes, even when the host clips UTF-16.
+    private func traversed(_ piece: Substring, to next: EditAnchor, forward: Bool) throws -> Substring {
+        let mirror = forward ? next.left : next.right
+        let ahead = forward ? next.right : next.left
+        if mirror.isEmpty {
+            guard piece.count == 1, piece.first?.isNewline == true else { throw FieldFailure.limited }
+            return piece
+        }
+        let count = piece.count
+        func matches(_ n: Int) -> Bool {
+            let passed = forward ? piece.prefix(n) : piece.suffix(n)
+            let rest = forward ? piece.dropFirst(n) : piece.dropLast(n)
+            let overlap = min(n, mirror.count)
+            let remaining = min(count - n, ahead.count)
+            if !rest.isEmpty && remaining == 0 { return false }
+            if forward {
+                return passed.suffix(overlap) == mirror.suffix(overlap)
+                    && rest.prefix(remaining) == ahead.prefix(remaining)
+            }
+            return passed.prefix(overlap) == mirror.prefix(overlap)
+                && rest.suffix(remaining) == ahead.suffix(remaining)
+        }
+        if matches(count) { return piece }
+        var actual: Int?
+        for n in 1..<count where matches(n) {
+            guard actual == nil else { throw FieldFailure.limited }
+            actual = n
+        }
+        guard let actual else { throw FieldFailure.limited }
+        return forward ? piece.prefix(actual) : piece.suffix(actual)
+    }
+
+    // Restore through the same visible windows used to read the document.
+    // A single jump from the beginning to the end can stop at the first
+    // newline in a paragraph-based editor, even when it reports success.
+    private func navigate(_ start: EditAnchor, through text: Substring, forward: Bool) async throws -> EditAnchor {
+        var cursor = start
+        var rest = text
+        for _ in 0..<512 {
+            if rest.isEmpty { return cursor }
+            let window = forward ? cursor.right : cursor.left
+            let count = max(1, min(128, window.count))
+            var piece = forward ? rest.prefix(count) : rest.suffix(count)
+            if forward, let i = piece.firstIndex(where: \.isNewline) {
+                piece = i == piece.startIndex ? piece.prefix(1) : piece[..<i]
+            } else if !forward, let i = piece.lastIndex(where: \.isNewline) {
+                let j = piece.index(after: i)
+                piece = j == piece.endIndex ? piece.suffix(1) : piece[j...]
+            }
+            if window.isEmpty {
+                guard piece.first?.isNewline == true else { throw FieldFailure.limited }
+            } else {
+                guard forward ? window.hasPrefix(piece) : window.hasSuffix(piece) else { throw FieldFailure.changed }
+            }
+            let newline = piece.count == 1 && piece.first?.isNewline == true
+            let next = try await shifted(cursor, by: (forward ? 1 : -1) * piece.utf16.count, probing: newline)
+            let crossed = try traversed(piece, to: next, forward: forward)
+            rest = forward ? rest.dropFirst(crossed.count) : rest.dropLast(crossed.count)
+            cursor = next
+        }
+        throw FieldFailure.limited
+    }
+
     private func walk(_ start: EditAnchor, forward: Bool) async throws -> (String, EditAnchor) {
         var cursor = start
         var accumulated = ""
         do {
-            for _ in 0..<160 {
+            for _ in 0..<512 {
                 try Task.checkCancellation()
-                var fragment = forward ? cursor.right : cursor.left
+                var fragment = forward ? String(cursor.right.prefix(128)) : String(cursor.left.suffix(128))
                 // Some editors include the line break only before the caret.
                 // Cross it separately so the opposite window can omit it.
                 if forward, let i = fragment.firstIndex(where: \.isNewline) {
@@ -199,20 +283,14 @@ struct FieldEditor {
                 guard fragment.count + accumulated.count <= 8000 else { throw EditError.large }
                 guard !fragment.contains("\u{fffc}") else { throw FieldFailure.limited }
                 let next = try await shifted(cursor, by: (forward ? 1 : -1) * fragment.utf16.count)
-                let mirror = forward ? next.left : next.right
-                let observed =
-                    forward
-                    ? (mirror.hasSuffix(fragment) || fragment.hasSuffix(mirror))
-                    : (mirror.hasPrefix(fragment) || fragment.hasPrefix(mirror))
-                guard mirror.isEmpty ? fragment.first?.isNewline == true : observed
-                else { throw FieldFailure.limited }
-                accumulated = forward ? accumulated + fragment : fragment + accumulated
+                let crossed = try traversed(fragment[...], to: next, forward: forward)
+                accumulated = forward ? accumulated + crossed : crossed + accumulated
                 cursor = next
             }
             throw FieldFailure.limited
         } catch {
             // Rewind only moves we verified, never an externally moved caret.
-            _ = try? await shifted(cursor, by: (forward ? -1 : 1) * accumulated.utf16.count)
+            _ = try? await navigate(cursor, through: accumulated[...], forward: !forward)
             throw error
         }
     }
@@ -227,15 +305,15 @@ struct FieldEditor {
         do {
             (text, first) = try await walk(end, forward: false)
         } catch {
-            _ = try? await shifted(end, by: -right.utf16.count)
+            _ = try? await navigate(end, through: right[...], forward: false)
             throw error
         }
         guard text.hasSuffix(right), text.dropLast(right.count).hasSuffix(start.left),
             text.utf16.count >= right.utf16.count
         else { throw FieldFailure.limited }
         let accepted = expected?.utf8.elementsEqual(text.utf8) == true && !Task.isCancelled
-        let offset = text.utf16.count - (accepted ? 0 : right.utf16.count)
-        let last = try await shifted(first, by: offset)
+        let path = accepted ? text[...] : text.dropLast(right.count)
+        let last = try await navigate(first, through: path, forward: true)
         guard last.matches(accepted ? end : start) else { throw FieldFailure.changed }
         try Task.checkCancellation()
         if expected != nil && !accepted { throw FieldFailure.changed }
@@ -311,7 +389,8 @@ struct FieldEditor {
         insert(new)
         let end = try await verifiedInsertion(new, document: id)
         if original.whole && step == .undo && original.trailingUnits > 0 {
-            let restored = try await shifted(end, by: -original.trailingUnits)
+            let suffix = String(decoding: original.text.utf16.suffix(original.trailingUnits), as: UTF16.self)
+            let restored = try await navigate(end, through: suffix[...], forward: false)
             guard restored.matches(original.origin) else { throw FieldFailure.notApplied }
             return restored
         }

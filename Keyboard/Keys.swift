@@ -26,7 +26,7 @@ struct Keys: View {
         GeometryReader { bounds in
             let metrics = KeyboardMetrics(height: bounds.size.height)
             VStack(spacing: KeyboardMetrics.belowBar) {
-                bar(height: metrics.bar)
+                bar(height: metrics.bar).zIndex(board.pane == .keys ? 0 : 2)
                 content(metrics).frame(maxWidth: .infinity, maxHeight: .infinity).zIndex(1)
                 if board.pane != .keys && board.globe {
                     HStack {
@@ -64,7 +64,7 @@ struct Keys: View {
                     }
                 }
                 HStack(spacing: 0) {
-                    tool(.voice, "mic.fill", "دیکته")
+                    tool(.voice, board.mic?.state == .recording ? "waveform" : "mic.fill", "دیکته")
                     Button {
                         board.open(.edit)
                     } label: {
@@ -76,11 +76,12 @@ struct Keys: View {
                             .contentShape(Rectangle())
                     }.accessibilityLabel("ویرایش و کلیپ‌بورد")
                     Button {
-                        board.owner?.dismissKeyboard()
+                        if board.pane == .edit { board.open(.keys) } else { board.owner?.dismissKeyboard() }
                     } label: {
-                        Image(systemName: "keyboard.chevron.compact.down")
+                        Image(systemName: board.pane == .edit ? "keyboard" : "keyboard.chevron.compact.down")
+                            .foregroundStyle(board.pane == .edit ? accent : Color.primary)
                             .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
-                    }.accessibilityLabel("مخفی کردن کیبورد")
+                    }.accessibilityLabel(board.pane == .edit ? "برگشت به تایپ" : "مخفی کردن کیبورد")
                 }.font(.system(size: 16, weight: .medium))
                     .frame(width: KeyWidths.tools(bounds.size.width), height: height)
             }

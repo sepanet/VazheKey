@@ -12,6 +12,7 @@ private final class HostField {
     var paragraphOnly = false
     var blocksMotion = false
     var maxJump = Int.max
+    var clamp = Int.max
     var includesBreakBefore = false
     var secure = false
     var deletes = 0
@@ -37,6 +38,7 @@ private final class HostField {
             read: { self.snapshot },
             move: { step in
                 guard !self.blocksMotion, abs(step) <= self.maxJump else { return }
+                let step = max(-self.clamp, min(step, self.clamp))
                 self.range = NSRange(
                     location: min(self.text.utf16.count, max(0, self.range.location + step)), length: 0)
             },
@@ -120,6 +122,74 @@ final class WritingToolsTests: XCTestCase {
         XCTAssertEqual(source.text, "Was ist hier los?")
         _ = try await delayed.apply("اینجا چه خبر است؟", to: source)
         XCTAssertEqual(field.text, "اینجا چه خبر است؟")
+    }
+
+    @MainActor
+    func testPrefilledFieldWithClampedMovementAndNoTypingHistory() async throws {
+        for (before, after) in [
+            ("متن از قبل\nبخش میانی", "\nسطر آخر"),
+            ("First paragraph\nSecond paragraph\nAnd the last line", ""),
+            ("", "Ein bereits vorhandener Text"),
+        ] {
+            let field = HostField(before, "", after)
+            field.paragraphOnly = true
+            field.clamp = 3
+            let original = field.range
+            let editor = field.editor
+            let source = try await editor.capture()
+            XCTAssertEqual(source.text, before + after)
+            XCTAssertEqual(field.range, original)
+            XCTAssertEqual(field.deletes, 0)
+            let result = "نتیجه"
+            let end = try await editor.apply(result, to: source)
+            XCTAssertEqual(field.text, result)
+            _ = try await editor.replay(FieldChange(source: source, result: result), step: .undo, at: end)
+            XCTAssertEqual(field.range, original)
+            XCTAssertEqual(field.text, before + after)
+        }
+    }
+
+    @MainActor
+    func testDelayedInitialProxyResolvesBeforeReadingPrefilledText() async throws {
+        let field = HostField("متن آماده", "", "")
+        let actual = field.editor
+        var samples = 0
+        let editor = FieldEditor(
+            read: {
+                samples += 1
+                if samples == 1 { return nil }
+                if samples < 5 { return EditAnchor(document: field.id, selected: "", before: nil, after: nil) }
+                return actual.read()
+            }, move: actual.move, delete: actual.delete, insert: actual.insert)
+        let anchor = try await editor.settledAnchor()
+        XCTAssertEqual(anchor, field.snapshot)
+        XCTAssertGreaterThanOrEqual(samples, 6)
+        XCTAssertEqual(field.deletes, 0)
+    }
+
+    @MainActor
+    func testCancellingScanRestoresDelayedCaretWithoutWriting() async throws {
+        let field = HostField("first", "", " last")
+        let caret = field.range
+        let actual = field.editor
+        let editor = FieldEditor(
+            read: actual.read,
+            move: { step in
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 45_000_000)
+                    actual.move(step)
+                }
+            }, delete: actual.delete, insert: actual.insert)
+        let scan = Task { try await editor.capture() }
+        try await Task.sleep(nanoseconds: 20_000_000)
+        scan.cancel()
+        do {
+            _ = try await scan.value
+            XCTFail("Cancelled")
+        } catch is CancellationError {}
+        XCTAssertEqual(field.range, caret)
+        XCTAssertEqual(field.deletes, 0)
+        XCTAssertEqual(field.text, "first last")
     }
 
     func testToolsAndLanguages() {

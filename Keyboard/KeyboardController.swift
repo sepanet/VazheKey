@@ -75,8 +75,12 @@ final class Board: ObservableObject {
     @Published var mic: MicStatus?
     @Published var pendingMic = false
     @Published var launch: MicLaunch?
+    @Published var alertOffered = false
     @Published var focus: EditAnchor?
     @Published var preparedRange: AutomaticSelection?
+    @Published var fieldSummary: (origin: EditAnchor, count: Int)?
+    @Published var readingField = false
+    var preparationID = UUID()
     var preparingRange: Task<Void, Never>?
     @Published var documentEdits: DocumentEdits?
     private var focusUpdate: Task<Void, Never>?
@@ -121,6 +125,7 @@ final class Board: ObservableObject {
         undoneAt = nil
         leaveMic()
         launch = nil
+        alertOffered = false
         focusUpdate?.cancel()
         loadedHistory = nil
         documentEdits = nil
@@ -147,9 +152,16 @@ final class Board: ObservableObject {
         lastDocument = proxy?.documentIdentifier
         use(active)
         updateTraits()
-        if full, proxy?.isSecureTextEntry != true, let active = Store.mic, active.state != .ready {
+        guard full, let proxy, proxy.isSecureTextEntry != true else { return }
+        if let active = Store.mic, active.state != .ready {
             mic = active
             pane = .voice
+        } else if let failure: MicFeedback = Store.read("mic-feedback", fallback: nil) {
+            Store.remove("mic-feedback")
+            if (0..<MicLaunch.lifetime).contains(Date().timeIntervalSince(failure.issued)) {
+                notice = failure.message
+                pane = .voice
+            }
         }
     }
 
@@ -424,6 +436,13 @@ final class Board: ObservableObject {
     }
 
     func open(_ item: Pane) {
+        // A host can replace its initial proxy after viewDidAppear. Reconcile
+        // before opening a panel so refresh cannot discard the tap.
+        if lastDocument != proxy?.documentIdentifier { refresh() }
+        if item == .voice && pane == .voice {
+            tapMic(repeated: true)
+            return
+        }
         if pane == .edit { stopPreparingRange() }
         if pane == .voice {
             cancelLaunch()
@@ -444,12 +463,7 @@ final class Board: ObservableObject {
             full = owner?.hasFullAccess ?? false
         case .voice:
             voice = Store.voice
-            mic = Store.mic
-            if mic?.state == .ready, full { send(.record) }
-            if mic == nil, full, proxy?.isSecureTextEntry != true {
-                let item = MicLaunch(server: Store.settings.speechServer)
-                if Store.write(item, "mic-launch") { launch = item } else { notice = "درخواست ضبط ذخیره نشد." }
-            }
+            tapMic()
         case .clips:
             full = owner?.hasFullAccess ?? false
             clips = Store.clips
@@ -476,6 +490,56 @@ final class Board: ObservableObject {
 }
 
 extension Board {
+    func tapMic(repeated: Bool = false) {
+        full = owner?.hasFullAccess == true
+        let now = Date()
+        let current = Store.mic
+        mic = current
+        notice = ""
+        switch MicTap.route(
+            full: full, secure: proxy == nil || proxy?.isSecureTextEntry == true, status: current,
+            pending: pendingMic, now: now)
+        {
+        case .needAccess:
+            mic = nil
+            notice = "دسترسی کامل کیبورد خاموش است."
+        case .protected:
+            mic = nil
+            notice = "دیکته در این کادر در دسترس نیست."
+        case .wait: break
+        case .record: send(.record)
+        case .resume: send(.resume)
+        case .showControls:
+            if repeated, current?.state == .recording { send(.pause) }
+        case .requestApp:
+            let settings = Store.settings
+            if let launch, launch.valid(for: settings.speechServer, at: now) {
+                notice =
+                    Store.launch == nil
+                    ? "در حال بررسی مجوز میکروفون در VazheKey…" : "درخواست ثبت شده است. VazheKey را باز کنید."
+                return
+            }
+            cancelLaunch()
+            let request = MicLaunch(server: settings.speechServer, now: now)
+            Store.remove("mic-feedback")
+            guard Store.write(request, "mic-launch") else {
+                notice = "درخواست ضبط ذخیره نشد. دسترسی کامل کیبورد را بررسی کنید."
+                return
+            }
+            launch = request
+            if settings.dictationAlerts == true {
+                Task { [weak self] in
+                    let offered = await MicAlert.offer(request)
+                    guard self?.launch?.id == request.id else { return }
+                    self?.alertOffered = offered
+                    if !offered, Store.launch?.id == request.id {
+                        self?.notice = "اعلان در دسترس نیست. خود برنامه را باز کنید."
+                    }
+                }
+            }
+        }
+    }
+
     func send(_ action: MicCommand.Action) {
         guard full, proxy?.isSecureTextEntry != true, let mic, !pendingMic else { return }
         let now = Date()
@@ -490,8 +554,12 @@ extension Board {
     }
 
     func cancelLaunch() {
-        if let launch, Store.launch?.id == launch.id { Store.remove("mic-launch") }
+        if let launch, Store.launch?.id == launch.id {
+            Store.remove("mic-launch")
+            MicAlert.clear()
+        }
         launch = nil
+        alertOffered = false
     }
 
     private func leaveMic() {
@@ -502,13 +570,26 @@ extension Board {
     }
 
     func followMic() async {
-        while pane == .voice, !Task.isCancelled {
+        while pane == .voice, !Task.isCancelled, full, let proxy, proxy.isSecureTextEntry != true {
             let now = Date()
             let next = Store.mic
-            if let launch, next != nil || !launch.valid(for: launch.server, at: now) { self.launch = nil }
             if mic?.revision != next?.revision || mic?.session != next?.session {
                 pendingMic = false
-                notice = ""
+                notice = next == nil ? "ارتباط با اپ قطع شد. دوباره میکروفون را بزنید." : ""
+            }
+            if let launch {
+                if next != nil {
+                    cancelLaunch()
+                } else if let failure: MicFeedback = Store.read("mic-feedback", fallback: nil),
+                    failure.request == launch.id
+                {
+                    notice = failure.message
+                    Store.remove("mic-feedback")
+                    cancelLaunch()
+                } else if !launch.valid(for: Store.settings.speechServer, at: now) {
+                    notice = "مهلت ضبط تمام شد یا سرویس تغییر کرد. دوباره میکروفون را بزنید."
+                    cancelLaunch()
+                }
             }
             if pendingMic && now.timeIntervalSince(sentAt) > 4 {
                 pendingMic = false

@@ -51,6 +51,8 @@ extension SpeechServer {
 // One user tap may wake a recording only on a fresh foreground activation.
 // A change of provider or recording mode invalidates the tap.
 struct MicLaunch: Codable, Equatable {
+    static let alertID = "VazheKey.dictation"
+    static let lifetime: TimeInterval = 45
     let id: UUID
     let issued: Date
     let server: SpeechServer?
@@ -60,7 +62,7 @@ struct MicLaunch: Codable, Equatable {
         self.server = server
     }
     func valid(for current: SpeechServer?, at now: Date) -> Bool {
-        (0..<45).contains(now.timeIntervalSince(issued)) && server == current
+        (0..<Self.lifetime).contains(now.timeIntervalSince(issued)) && server == current
     }
 }
 

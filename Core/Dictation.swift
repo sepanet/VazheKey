@@ -174,3 +174,27 @@ struct MicHeartbeat: Codable {
         id == session && (0..<5).contains(now.timeIntervalSince(date))
     }
 }
+
+// A second microphone tap must not close a pending request, discard a
+// transcript or send recorded audio. Upload still requires an explicit finish.
+enum MicTap: Equatable {
+    case needAccess, protected, requestApp, wait, record, resume, showControls
+
+    static func route(full: Bool, secure: Bool, status: MicStatus?, pending: Bool, now: Date) -> Self {
+        guard !secure else { return .protected }
+        guard full else { return .needAccess }
+        guard !pending else { return .wait }
+        guard let status, status.live(at: now) else { return .requestApp }
+        switch status.state {
+        case .ready: return .record
+        case .paused where status.seconds < 300: return .resume
+        default: return .showControls
+        }
+    }
+}
+
+struct MicFeedback: Codable {
+    var issued = Date()
+    let request: UUID
+    let message: String
+}

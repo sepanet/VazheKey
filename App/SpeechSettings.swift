@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 struct SpeechPicker: View {
     @Binding var prefs: Preferences
@@ -21,6 +22,9 @@ struct SpeechPicker: View {
 struct SpeechSettings: View {
     @Binding var prefs: Preferences
     @EnvironmentObject private var voice: Voice
+    @State private var asking = false
+    @State private var needsAlerts = false
+    @Environment(\.openURL) private var openURL
     @State private var adding = false
     @State private var issue = ""
 
@@ -57,6 +61,37 @@ struct SpeechSettings: View {
                 )
             }.disabled(voice.phase != .idle)
             if voice.phase != .idle { Text("برای تغییر سرویس، ابتدا ضبط یا دیکتهٔ کیبورد را پایان دهید.") }
+            Section {
+                Toggle(
+                    "اعلان باز کردن اپ برای دیکته",
+                    isOn: Binding(
+                        get: { prefs.dictationAlerts == true },
+                        set: { enabled in
+                            guard enabled else {
+                                prefs.dictationAlerts = false
+                                MicAlert.clear()
+                                return
+                            }
+                            asking = true
+                            Task { @MainActor in
+                                let granted =
+                                    (try? await UNUserNotificationCenter.current().requestAuthorization(options: [
+                                        .alert
+                                    ])) == true
+                                prefs.dictationAlerts = granted
+                                needsAlerts = !granted
+                                asking = false
+                            }
+                        })
+                ).disabled(asking)
+                if needsAlerts, let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                    Button("فعال کردن اعلان در تنظیمات آیفون") { openURL(url) }
+                }
+            } footer: {
+                Text(
+                    "وقتی دیکته آماده نیست، پس از لمس میکروفون کیبورد، روی اعلان بزنید تا VazheKey باز شود. اگر اعلان دیده نشد، تا ۴۵ ثانیه خود برنامه را باز کنید."
+                )
+            }
             Section {
                 Picker(
                     "آماده‌باش پس از ضبط",

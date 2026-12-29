@@ -38,6 +38,7 @@ struct Preferences: Codable, Equatable {
     var persianLayout: PersianLayout?
     var swipeEnabled: Bool?
     var standbyMinutes: Int?
+    var dictationAlerts: Bool?
     var layout: PersianLayout { persianLayout ?? .mobile }
     var swipe: Bool { swipeEnabled ?? true }
     var idleSeconds: Int { min(15, max(1, standbyMinutes ?? 3)) * 60 }
