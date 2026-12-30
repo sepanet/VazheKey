@@ -57,12 +57,15 @@ struct Setup: View {
                 Toggle("اصلاح خودکار با فاصله", isOn: $prefs.correction)
                 HelpTip(
                     "انتخاب واژه و فاصلهٔ جاافتاده",
-                    "کیبورد روی گوشی از واژه‌نامهٔ هضم، آمار متن‌های فارسی PerDT و چند عبارت محاوره‌ای کمک می‌گیرد. حرف‌های مجاور، فراوانی و کلمهٔ قبلی روی ترتیب پیشنهادها اثر دارند. اگر دو واژه چسبیده باشند، مثلاً «سلامخوبی»، با زدن فاصله به «سلام خوبی» تبدیل می‌شوند. اگر چند جواب نزدیک باشند، از نوار پیشنهادها انتخاب کنید. اگر اصلاحی را نمی‌خواهید، بلافاصله حذف را بزنید یا آن واژه را به واژه‌های شخصی بیفزایید."
+                    "پایگاه آفلاین VazheKey از واژه‌نامه‌های لیلک و هضم، آمار نوشته‌های رسمی و محاوره‌ای و قواعد ساخت واژه کمک می‌گیرد. مثلاً «نمیتونستم» به «نمی‌تونستم» تبدیل می‌شود. حرف‌های مجاور، فراوانی و کلمهٔ قبلی روی ترتیب پیشنهادها اثر دارند. اگر دو واژه چسبیده باشند، مثلاً «سلامخوبی»، با زدن فاصله به «سلام خوبی» تبدیل می‌شوند. اگر چند جواب نزدیک باشند، از نوار پیشنهادها انتخاب کنید. اگر اصلاحی را نمی‌خواهید، بلافاصله حذف را بزنید یا آن واژه را به واژه‌های شخصی بیفزایید."
                 )
                 Toggle("اعداد فارسی", isOn: $prefs.usePersianDigits)
                 Toggle("علامت جهت برای زبان‌های راست‌چین", isOn: $prefs.directionMark)
-                TextField("واژه‌های شخصی با فاصله", text: $prefs.personalWords, axis: .vertical)
-                    .autocorrectionDisabled().lineLimit(1...4)
+                NavigationLink {
+                    VocabularySettings(prefs: $prefs)
+                } label: {
+                    Label("واژه‌ها، جمله‌ها و یادگیری", systemImage: "text.book.closed")
+                }
             } header: {
                 Text("نوشتن")
             } footer: {
@@ -148,7 +151,7 @@ struct Setup: View {
                 )
             }
             Section("مجوزها") {
-                ForEach(["Hazm", "PerDT", "WhisperKit"], id: \.self) { name in
+                ForEach(["VazheDB", "Hazm", "PerDT", "WhisperKit"], id: \.self) { name in
                     NavigationLink(name) {
                         ScrollView {
                             if let file = Bundle.main.url(forResource: name, withExtension: "txt"),
@@ -207,7 +210,7 @@ struct Guide: View {
                     "برای تایپ، پیشنهادها، پاک‌سازی و خواندن متن ارسالی لازم نیست. برای افزودن و تغییر کلیپ‌ها در کیبورد یا اتصال مستقیم کیبورد به سرور، Allow Full Access لازم است. می‌توانید این کارها را در اپ همراه هم انجام دهید."
                 )
                 Text(
-                    "تاریخچهٔ تایپ جمع‌آوری نمی‌شود. با باز کردن پنل کلیپ‌بورد آخرین متن کپی‌شده نمایش داده می‌شود. آیفون ممکن است مجوز جای‌گذاری بخواهد. برای نگهداری متن، آن را سنجاق کنید. متن‌های سنجاق‌شده و متن ارسالی به کیبورد تا زمان حذف یا جایگزینی می‌مانند. اطلاعات حساس را ذخیره نکنید."
+                    "یادگیری فارسی اختیاری است. با روشن کردن آن، واژه‌ها و عبارت‌های پرتکرار فقط روی این دستگاه می‌مانند. خاموش کردن یادگیری آن‌ها را پاک می‌کند. با باز کردن پنل کلیپ‌بورد آخرین متن کپی‌شده نمایش داده می‌شود. آیفون ممکن است مجوز جای‌گذاری بخواهد. برای نگهداری متن، آن را سنجاق کنید. متن‌های سنجاق‌شده و متن ارسالی به کیبورد تا زمان حذف یا جایگزینی می‌مانند. اطلاعات حساس را ذخیره نکنید."
                 )
             }
             Section("۳  •  گفتار فارسی") {
@@ -348,5 +351,74 @@ private struct NewEngine: View {
             prefs.currentEngine = engine.id
             dismiss()
         } catch { message = error.localizedDescription }
+    }
+}
+
+private struct VocabularySettings: View {
+    @Binding var prefs: Preferences
+    @State private var clear = false
+    @State private var saved = ""
+    var body: some View {
+        Form {
+            Section {
+                Toggle(
+                    "یادگیری فارسی روی گوشی",
+                    isOn: Binding(
+                        get: { prefs.learningID != nil },
+                        set: { enabled in
+                            if enabled {
+                                prefs.learningID = UUID()
+                                saved = ""
+                            } else {
+                                erase(keepLearning: false)
+                            }
+                        }))
+                if prefs.learningID != nil {
+                    Button("پاک کردن آموخته‌ها", role: .destructive) { clear = true }
+                    if !saved.isEmpty { Text(saved).font(.footnote) }
+                }
+            } footer: {
+                Text(
+                    "با دسترسی کامل، واژه‌ها و عبارت‌های دو تا هشت‌کلمه‌ای که با خود کیبورد تکرار می‌کنید روی گوشی ذخیره می‌شوند. بعد از نوشتن کلمهٔ اول، جمله را لمس کنید. بعد از فاصله فقط ادامهٔ آن را می‌بینید. این پیشنهادها ممکن است در برنامه‌های دیگر هم دیده شوند. خاموش کردن یادگیری، آموخته‌ها را پاک می‌کند."
+                )
+            }
+            Section {
+                TextField("مثلاً نام‌ها و واژه‌های تخصصی", text: $prefs.personalWords, axis: .vertical)
+                    .autocorrectionDisabled().lineLimit(2...6)
+            } header: {
+                Text("واژه‌های شخصی")
+            } footer: {
+                Text("واژه‌ها را با فاصله جدا کنید. این واژه‌ها پیشنهاد می‌شوند و با زدن فاصله تغییر نمی‌کنند.")
+            }
+            Section {
+                TextField(
+                    "مثلاً سلام وقت شما بخیر",
+                    text: Binding(
+                        get: { prefs.personalPhrases ?? "" },
+                        set: { prefs.personalPhrases = $0 }), axis: .vertical
+                )
+                .autocorrectionDisabled().lineLimit(4...10)
+            } header: {
+                Text("عبارت‌ها و جمله‌های شخصی")
+            } footer: {
+                Text(
+                    "هر جمله را در یک خط بنویسید. تا ۲۵۰ خط، هر خط حداکثر ۱۲۰ نویسه و برای هر کلمهٔ آغازین سه جمله. بعد از نوشتن «سلام» و فاصله، «وقت شما بخیر» پیشنهاد می‌شود. در این فهرست‌ها اطلاعات محرمانه وارد نکنید."
+                )
+            }
+        }
+        .navigationTitle("واژه‌ها و یادگیری")
+        .confirmationDialog("آموخته‌های کیبورد پاک شوند؟", isPresented: $clear, titleVisibility: .visible) {
+            Button("پاک کردن آموخته‌ها", role: .destructive) { erase(keepLearning: true) }
+            Button("لغو", role: .cancel) {}
+        } message: {
+            Text("واژه‌ها و جمله‌های دستی باقی می‌مانند.")
+        }
+    }
+
+    private func erase(keepLearning: Bool) {
+        let old = prefs.learningID
+        prefs.learningID = keepLearning ? UUID() : nil
+        if let old { Store.remove(LearningStore.name(old)) }
+        saved = "آموخته‌ها پاک شدند."
     }
 }

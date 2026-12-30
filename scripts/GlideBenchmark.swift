@@ -37,7 +37,9 @@ struct GlideBenchmark {
 
     static func main() throws {
         let dictionary = try String(contentsOfFile: "Resources/fa.txt", encoding: .utf8)
-        let lexicon = Lexicon(language: .persian, dictionary: dictionary)
+        let data = try Data(contentsOf: URL(fileURLWithPath: "Resources/fa-vazhe.vkd"), options: .mappedIfSafe)
+        let context = PersianContext(database: PersianDatabase(data))
+        let lexicon = Lexicon(language: .persian, dictionary: dictionary, context: context)
         let grid = GlideGrid(rows: PersianLayout.mobile.rows, hasShift: false)
         let words = dictionary.split(whereSeparator: \.isWhitespace).map(String.init)
             .filter { (3...10).contains($0.count) && grid.trace($0) != nil }

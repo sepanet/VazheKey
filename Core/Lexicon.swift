@@ -2,6 +2,7 @@ import Foundation
 
 struct Lexicon {
     private let entries: [Character: [String]]
+    private let endings: [Character: [Character: [Int]]]
     let favorites: Set<String>
     let known: Set<String>
     let protected: Set<String>
@@ -66,6 +67,17 @@ struct Lexicon {
             let lookup = language.id == "fa" ? word : word.lowercased(with: language.locale)
             if let initial = lookup.first { buckets[initial, default: []].append(word) }
         }
+        endings = buckets.mapValues { words in
+            var groups = [Character: [Int]]()
+            for (i, word) in words.enumerated() {
+                if let c = word.unicodeScalars.last(where: {
+                    $0.value != 0x200c && !CharacterSet.nonBaseCharacters.contains($0)
+                }) {
+                    groups[Character(c), default: []].append(i)
+                }
+            }
+            return groups
+        }
         entries = buckets
         known = seen
     }
@@ -104,10 +116,11 @@ struct Lexicon {
         "good": ["morning", "night"], "thank": ["you"], "see": ["you"], "how": ["are"],
     ]
 
-    func prediction(_ path: [CGPoint], grid: GlideGrid, previous: String) -> GlidePrediction {
+    func prediction(_ path: [CGPoint], grid: GlideGrid, previous: String, learned: [String] = []) -> GlidePrediction {
         Glide.predict(
-            path, grid: grid, buckets: entries, favorites: favorites,
-            context: Self.continuations[previous.lowercased()] ?? [])
+            path, grid: grid, buckets: entries, endings: endings, favorites: favorites,
+            context: Self.continuations[previous.lowercased()] ?? [],
+            database: context.database, manual: protected, learned: learned)
     }
 
     private static let fixes: [String: [String: String]] = [
@@ -190,8 +203,15 @@ struct Lexicon {
             }
         var result = Array(preferred.prefix(3))
         if language.id == "fa" {
+            if let phrase = context.expressions[last]?.first(where: { $0.contains(" ") }), !result.contains(phrase) {
+                result.insert(phrase, at: min(result.count, 2))
+                result = Array(result.prefix(3))
+            }
             for next in context.following(last) where result.count < 3 && !result.contains(next.word) {
                 result.append(next.word)
+            }
+            for expression in context.expressions[last] ?? [] where result.count < 3 && !result.contains(expression) {
+                result.append(expression)
             }
         }
         return result
@@ -210,11 +230,23 @@ struct Lexicon {
             let common = (entries[initial] ?? []).prefix(while: { favorites.contains($0) })
             completions += common
             completions += context.completions(lower)
+            if let database = context.database {
+                // The indexed prefix ignores half-spaces. Keep only the best
+                // ranked candidates and compare their canonical spellings.
+                completions += database.completions(lower)
+            }
         }
-        for word in completions + (entries[initial] ?? []) {
+        let folded = lower.replacingOccurrences(of: "\u{200c}", with: "")
+        let candidates = completions + (entries[initial] ?? [])
+        for (i, word) in candidates.enumerated() {
             let comparison =
                 language.id == "fa" && !protected.contains(word) ? word : word.lowercased(with: language.locale)
-            guard comparison != lower, comparison.hasPrefix(lower) else { continue }
+            guard comparison != lower else { continue }
+            if !comparison.hasPrefix(lower) {
+                guard language.id == "fa", i < completions.count, !folded.isEmpty, comparison.utf8.contains(0xe2),
+                    comparison.replacingOccurrences(of: "\u{200c}", with: "").hasPrefix(folded)
+                else { continue }
+            }
             let candidate = cased(word, like: token)
             if !result.contains(candidate) { result.append(candidate) }
             if result.count == 3 { break }

@@ -8,11 +8,74 @@ final class PersianRepairTests: XCTestCase {
 
     private static let stats = PersianContext(
         (try? String(
-            contentsOf: resources.appendingPathComponent("fa-context.tsv"), encoding: .utf8)) ?? "")
+            contentsOf: resources.appendingPathComponent("fa-context.tsv"), encoding: .utf8)) ?? "",
+        database: (try? Data(contentsOf: resources.appendingPathComponent("fa-vazhe.vkd"))).flatMap(
+            PersianDatabase.init))
     private static let lex = Lexicon(
         language: .persian,
         dictionary: (try? String(
             contentsOf: resources.appendingPathComponent("fa.txt"), encoding: .utf8)) ?? "", context: stats)
+
+    func testDatabaseRecognizesInflectedAndSpokenForms() throws {
+        let db = try XCTUnwrap(Self.stats.database)
+        XCTAssertGreaterThan(db.size, 100000)
+        for (typed, expected) in [
+            ("میتونستم", "می‌تونستم"), ("نمیتونستی", "نمی‌تونستی"), ("میتونستیم", "می‌تونستیم"),
+            ("میشناختیم", "می‌شناختیم"), ("نمیدونستی", "نمی‌دونستی"), ("میگفتیم", "می‌گفتیم"),
+            ("گوشیهامون", "گوشی‌هامون"), ("کتابهاتون", "کتاب‌هاتون"), ("برنامههاشون", "برنامه‌هاشون"),
+            ("بچههامون", "بچه‌هامون"), ("نمیرسیدم", "نمی‌رسیدم"),
+        ] {
+            XCTAssertEqual(db.lookup(typed)?.word, expected)
+            XCTAssertEqual(db.lookup(expected)?.word, expected)
+            XCTAssertEqual(
+                Self.lex.spaceEdit(before: typed, after: nil, enabled: true)?.replacement, expected + " ", typed)
+            XCTAssertEqual(Self.lex.suggestions(typed).first, expected)
+            XCTAssertNil(Self.lex.spaceEdit(before: expected, after: nil, enabled: true))
+            XCTAssertNil(Self.lex.spaceEdit(before: typed, after: nil, enabled: false))
+        }
+        for word in ["میدان", "میوه", "میعاد", "پیراهن", "دیتابیس", "دانشگاه", "دوستانه"] {
+            XCTAssertNil(Self.lex.spaceEdit(before: word, after: nil, enabled: true), word)
+        }
+    }
+
+    func testSpokenCompletionsAndRepairsUseIndex() throws {
+        let db = try XCTUnwrap(Self.stats.database)
+        XCTAssertEqual(db.completions("نمیتونس"), db.completions("نمی‌تونس"))
+        XCTAssertTrue(Self.lex.suggestions("نمیتونس").contains { $0.hasPrefix("نمی‌تونس") })
+        XCTAssertGreaterThanOrEqual(Self.stats.pair("دلم", "می‌خواد"), 6)
+        XCTAssertTrue(Self.lex.nextWords(after: "دلم ").contains("می‌خواد"))
+        XCTAssertEqual(Self.lex.spaceEdit(before: "نمیتوسنتم", after: nil, enabled: true)?.replacement, "نمی‌تونستم ")
+        XCTAssertEqual(
+            Self.lex.spaceEdit(before: "مننمیتونستم", after: nil, enabled: true)?.replacement, "من نمی‌تونستم ")
+        let custom = Lexicon(language: .persian, personal: "نمیتونستم", context: Self.stats)
+        XCTAssertNil(custom.spaceEdit(before: "نمیتونستم", after: nil, enabled: true))
+        XCTAssertNil(Self.lex.spaceEdit(before: "https://نمیتونستم", after: nil, enabled: true))
+    }
+
+    func testIndexedSwipeAndIdioms() throws {
+        let grid = GlideGrid(rows: PersianLayout.mobile.rows, hasShift: false)
+        for word in ["نمی‌تونستم", "گوشی‌هامون", "دیتابیس"] {
+            let path = try XCTUnwrap(grid.trace(word))
+            let result = Self.lex.prediction(path, grid: grid, previous: "")
+            XCTAssertTrue(result.choices.contains(word), "\(word) - \(result.choices)")
+            XCTAssertFalse(result.confident)
+        }
+        XCTAssertTrue(Self.lex.nextWords(after: "تاخیر ").count <= 3)
+        XCTAssertTrue(Self.lex.nextWords(after: "ماهی ").contains("رو هر وقت از آب بگیری تازه است"))
+    }
+
+    func testBrokenDatabaseFallsBackSafely() throws {
+        XCTAssertNil(PersianDatabase(Data()))
+        let data = try Data(contentsOf: Self.resources.appendingPathComponent("fa-vazhe.vkd"))
+        XCTAssertNil(PersianDatabase(data.dropLast()))
+        var broken = data
+        broken[8] = 0xff
+        broken[9] = 0xff
+        broken[10] = 0xff
+        broken[11] = 0xff
+        XCTAssertNil(PersianDatabase(broken))
+        XCTAssertTrue(PersianContext("سلام\t20\n").completions("سل").contains("سلام"))
+    }
 
     func testStatisticalTableAndRareForms() {
         let data = Self.stats

@@ -154,3 +154,20 @@ enum MicAlert {
         } catch { return false }
     }
 }
+
+// A fresh identifier invalidates any queued writes after clearing or
+// disabling learning. The aggregate never enters the settings JSON.
+enum LearningStore {
+    private static let queue = DispatchQueue(label: "VazheKey.learning", qos: .utility)
+    static func name(_ id: UUID) -> String { "learned-" + id.uuidString }
+    static func load(_ id: UUID) -> PersonalVocabulary {
+        Store.read(name(id), fallback: PersonalVocabulary())
+    }
+    static func save(_ memory: PersonalVocabulary, id: UUID) {
+        queue.async {
+            guard Store.settings.learningID == id else { return }
+            Store.write(memory, name(id))
+            if Store.settings.learningID != id { Store.remove(name(id)) }
+        }
+    }
+}

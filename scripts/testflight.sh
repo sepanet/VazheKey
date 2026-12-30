@@ -38,6 +38,9 @@ xcodebuild -project VazheKey.xcodeproj -scheme VazheKey -configuration Release \
 app="$archive/Products/Applications/VazheKey.app"
 extension="$app/PlugIns/VazheKeyboard.appex"
 # Verify the offline language data and its attribution in the actual archive.
+cmp Resources/fa-vazhe.vkd "$extension/fa-vazhe.vkd"
+cmp Resources/VazheDB.txt "$extension/VazheDB.txt"
+cmp Resources/VazheDB.txt "$app/VazheDB.txt"
 cmp Resources/fa-context.tsv "$extension/fa-context.tsv"
 test -s "$extension/fa.txt"
 test -s "$app/PerDT.txt"

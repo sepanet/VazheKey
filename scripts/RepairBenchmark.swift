@@ -9,11 +9,15 @@ struct RepairBenchmark {
         var correct = 0
         var incorrect = 0
         var offered = 0
+        var joinerOnly = 0
     }
 
     static func main() throws {
         let dictionary = try String(contentsOfFile: "Resources/fa.txt", encoding: .utf8)
-        let context = PersianContext(try String(contentsOfFile: "Resources/fa-context.tsv", encoding: .utf8))
+        let context = PersianContext(
+            try String(contentsOfFile: "Resources/fa-context.tsv", encoding: .utf8),
+            database: PersianDatabase(
+                try Data(contentsOf: URL(fileURLWithPath: "Resources/fa-vazhe.vkd"), options: .mappedIfSafe)))
         let lex = Lexicon(language: .persian, dictionary: dictionary, context: context)
         var results = [String: Result]()
         while let line = readLine() {
@@ -26,7 +30,16 @@ struct RepairBenchmark {
             var result = results[group] ?? Result()
             result.samples += 1
             if let edit = lex.spaceEdit(before: previous + " " + token, after: nil, enabled: true) {
-                if edit.replacement == expected + " " { result.correct += 1 } else { result.incorrect += 1 }
+                if edit.replacement == expected + " " {
+                    result.correct += 1
+                } else {
+                    result.incorrect += 1
+                    if edit.replacement.replacingOccurrences(of: "\u{200c}", with: "") == expected.replacingOccurrences(
+                        of: "\u{200c}", with: "") + " "
+                    {
+                        result.joinerOnly += 1
+                    }
+                }
             }
             if group != "valid", lex.suggestions(token, previous: previous).contains(expected) { result.offered += 1 }
             results[group] = result
@@ -36,7 +49,7 @@ struct RepairBenchmark {
             guard let r = results[group] else { continue }
             let unchanged = r.samples - r.correct - r.incorrect
             print(
-                "\(group) samples=\(r.samples) correct-edits=\(r.correct) wrong-edits=\(r.incorrect) untouched=\(unchanged) in-suggestions=\(r.offered)"
+                "\(group) samples=\(r.samples) correct-edits=\(r.correct) wrong-edits=\(r.incorrect) untouched=\(unchanged) in-suggestions=\(r.offered) joiner-only-among-mismatches=\(r.joinerOnly)"
             )
         }
     }

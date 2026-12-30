@@ -174,7 +174,7 @@ struct Keys: View {
                     Button {
                         board.accept(item)
                     } label: {
-                        Text(item).lineLimit(1).minimumScaleFactor(0.7)
+                        Text(item).lineLimit(item.contains(" ") ? 2 : 1).minimumScaleFactor(0.7)
                             .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
                     }
                 }

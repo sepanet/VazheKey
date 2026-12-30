@@ -125,8 +125,9 @@ enum Glide {
     }
 
     static func predict(
-        _ path: [CGPoint], grid: GlideGrid, buckets: [Character: [String]],
-        favorites: Set<String>, context: Set<String>
+        _ path: [CGPoint], grid: GlideGrid, buckets: [Character: [String]], endings: [Character: [Character: [Int]]],
+        favorites: Set<String>, context: Set<String>,
+        database: PersianDatabase? = nil, manual: Set<String> = [], learned: [String] = []
     ) -> GlidePrediction {
         guard let first = path.first, let last = path.last, let actual = resample(smooth(path)),
             actual.length > 0.65
@@ -134,30 +135,54 @@ enum Glide {
         struct Candidate {
             let word: String
             let score, error: CGFloat
+            let requiresTap: Bool
         }
         var scores = [Candidate]()
+        func consider(_ word: String, near: CGFloat, cost: CGFloat, requiresTap: Bool) {
+            guard
+                let final = word.unicodeScalars.last(where: {
+                    $0.value != 0x200c && !CharacterSet.nonBaseCharacters.contains($0)
+                }), let end = grid.positions[Character(final)]
+            else { return }
+            let far = distance(end, last)
+            guard far < 1.08, let ideal = grid.trace(word), let sample = resample(ideal) else { return }
+            let ratio = sample.length / actual.length
+            guard (0.55...1.95).contains(ratio) else { return }
+            let shape = deviation(actual.samples, sample.samples)
+            guard shape < (requiresTap ? 0.63 : 0.85) else { return }
+            let lengthPenalty = abs(log(ratio)) * (ratio > 1 ? 0.28 : 0.51)
+            let fit = shape + (near + far) * 0.33 + lengthPenalty
+            let score = fit + cost - (context.contains(word) ? 0.16 : 0)
+            scores.append(Candidate(word: word, score: score, error: fit, requiresTap: requiresTap))
+        }
+        let mobile = grid.rows == PersianLayout.mobile.rows
         for (letter, start) in grid.positions {
             let near = distance(start, first)
-            guard near < 1.03, let words = buckets[letter] else { continue }
-            for (rank, word) in words.enumerated() {
-                guard
-                    let final = word.unicodeScalars.last(where: {
-                        $0.value != 0x200c && !CharacterSet.nonBaseCharacters.contains($0)
-                    }),
-                    let end = grid.positions[Character(final)]
-                else { continue }
-                let far = distance(end, last)
-                guard far < 1.08, let ideal = grid.trace(word), let sample = resample(ideal) else { continue }
-                let ratio = sample.length / actual.length
-                guard (0.55...1.95).contains(ratio) else { continue }
-                let shape = deviation(actual.samples, sample.samples)
-                guard shape < 0.85 else { continue }
-                let lengthPenalty = abs(log(ratio)) * (ratio > 1 ? 0.28 : 0.51)
-                let fit = shape + (near + far) * 0.33 + lengthPenalty
-                let frequency = favorites.contains(word) ? 0 : 0.06 + log(CGFloat(rank + 1)) * 0.014
-                let score = fit + frequency - (context.contains(word) ? 0.16 : 0)
-                scores.append(Candidate(word: word, score: score, error: fit))
+            guard near < 1.03 else { continue }
+            if let words = buckets[letter], let byEnd = endings[letter] {
+                for (end, point) in grid.positions where distance(point, last) < 1.08 {
+                    for rank in byEnd[end] ?? [] {
+                        let word = words[rank]
+                        let cost = favorites.contains(word) ? 0 : 0.06 + log(CGFloat(rank + 1)) * 0.014
+                        consider(
+                            word, near: near, cost: cost, requiresTap: manual.contains(word) && !context.contains(word))
+                    }
+                }
             }
+            guard let database, near < 0.72 else { continue }
+            for (end, point) in grid.positions where distance(point, last) < 0.72 {
+                for entry in database.swipeWords(
+                    from: letter, to: end, length: actual.length, sample: mobile ? actual.samples : nil)
+                {
+                    let cost: CGFloat = entry.strength >= 4 ? 0.15 : entry.strength > 0 ? 0.23 : 0.31
+                    consider(entry.word, near: near, cost: cost, requiresTap: true)
+                }
+            }
+        }
+        for word in learned {
+            guard let initial = word.first, let start = grid.positions[initial] else { continue }
+            let near = distance(start, first)
+            if near < 0.85 { consider(word, near: near, cost: 0.11, requiresTap: true) }
         }
         scores.sort { a, b in a.score == b.score ? a.word < b.word : a.score < b.score }
         // Drop duplicate spellings with different combining marks or joiners.
@@ -176,7 +201,11 @@ enum Glide {
         // Exact and nearly exact traces need a smaller lead over the runner-up.
         // Ties (e.g. repeated letters) always require explicit disambiguation.
         let minLead: CGFloat = best.error < 0.48 ? 0.055 : 0.095
-        let confident = best.error < 0.76 && margin > minLead && actual.length > 0.78
+        // An uncommon spelling can match the geometry better even after
+        // frequency pushes it down. Let the user resolve that conflict.
+        let conflict =
+            !context.contains(best.word) && top.dropFirst().contains { $0.requiresTap && $0.error <= best.error + 0.02 }
+        let confident = !conflict && !best.requiresTap && best.error < 0.76 && margin > minLead && actual.length > 0.78
         return GlidePrediction(choices: top.map(\.word), confident: confident)
     }
 }

@@ -102,6 +102,11 @@ final class Board: ObservableObject {
     @Published var globe = true
     private var undo: (original: String, new: String, document: UUID)?
     private var lastDocument: UUID?
+    private var memory = PersonalVocabulary()
+    private var learningID: UUID?
+    private var typingRun = TypingRun()
+    private var saveLearning: Task<Void, Never>?
+    private var phrases = PhraseBook()
     private var lexicon = Lexicon(language: .persian)
     private var suggestedFor = ""
     private var nextAt: EditAnchor?
@@ -119,7 +124,38 @@ final class Board: ObservableObject {
         }
     }
 
+    private func flushLearning() {
+        guard let task = saveLearning, let learningID else { return }
+        task.cancel()
+        saveLearning = nil
+        LearningStore.save(memory, id: learningID)
+    }
+
+    private func learn(_ key: String, proxy: any UITextDocumentProxy) {
+        guard learningID != nil, full, fa, !restricted, pane == .keys,
+            proxy.selectedText?.isEmpty != false, proxy.documentContextAfterInput?.first?.isLetter != true
+        else {
+            typingRun = TypingRun()
+            return
+        }
+        let completed = typingRun.key(
+            key, before: proxy.documentContextBeforeInput, document: proxy.documentIdentifier, allowed: true)
+        rememberTyped(completed)
+    }
+
+    private func rememberTyped(_ completed: [String]) {
+        guard learningID != nil, full, fa, !restricted, pane == .keys,
+            !completed.isEmpty, memory.record(completed), saveLearning == nil
+        else { return }
+        saveLearning = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if !Task.isCancelled { self?.flushLearning() }
+        }
+    }
+
     func reset() {
+        flushLearning()
+        typingRun = TypingRun()
         stopPreparingRange()
         nextAt = nil
         undoneAt = nil
@@ -147,6 +183,12 @@ final class Board: ObservableObject {
         prefs = Store.settings
         full = owner?.hasFullAccess ?? false
         globe = owner?.needsInputModeSwitchKey ?? true
+        phrases = PhraseBook(prefs.personalPhrases ?? "")
+        let id = full ? prefs.learningID : nil
+        if id != learningID {
+            learningID = id
+            memory = id.map(LearningStore.load) ?? PersonalVocabulary()
+        }
         let code = UserDefaults.standard.string(forKey: "current") ?? "fa"
         let active = prefs.languages.first { $0.id == code } ?? prefs.languages.first ?? .persian
         lastDocument = proxy?.documentIdentifier
@@ -178,6 +220,7 @@ final class Board: ObservableObject {
 
     func use(_ language: Language, remember: Bool = true) {
         undoneAt = nil
+        typingRun = TypingRun()
         self.language = language
         glided = nil
         pendingSwipe = nil
@@ -265,7 +308,11 @@ final class Board: ObservableObject {
         else { return }
         let token = Writing.token(context)
         if token.isEmpty {
-            let options = lexicon.nextWords(after: context)
+            var options = lexicon.nextWords(after: context)
+            if context.last == " " {
+                let trigger = Writing.token(String(context.suffix(48)).trimmingCharacters(in: .whitespaces))
+                options = phrases.options(after: trigger, memory: fa ? memory : PersonalVocabulary(), fallback: options)
+            }
             if !options.isEmpty, let proxy {
                 nextAt = editAnchor(proxy)
                 suggestions = options
@@ -280,6 +327,8 @@ final class Board: ObservableObject {
                 let range = NSRange(token.startIndex..., in: token)
                 extra = checker.completions(forPartialWordRange: range, in: token, language: systemLanguage) ?? []
             }
+            let learned = fa ? memory.matches(token) : []
+            let continuations = phrases.options(after: token, memory: fa ? memory : PersonalVocabulary(), fallback: [])
             let lex = lexicon
             let completions = extra
             let previous = Writing.previousWord(context, token: token)
@@ -289,11 +338,20 @@ final class Board: ObservableObject {
             if !Task.isCancelled {
                 suggestedFor = token
                 suggestions = items
+                if let word = learned.first, !items.contains(word) {
+                    suggestions.insert(word, at: min(1, items.count))
+                    suggestions = Array(suggestions.prefix(3))
+                }
+                if let tail = continuations.first, proxy?.documentContextAfterInput?.first?.isLetter != true {
+                    let suggestion = token + " " + tail
+                    suggestions = [suggestion] + suggestions.filter { $0 != suggestion }.prefix(2)
+                }
             }
         }
     }
 
     func swipe(_ path: [CGPoint]) {
+        typingRun = TypingRun()
         guard canSwipe, let proxy, proxy.selectedText?.isEmpty != false else { return }
         search?.cancel()
         pendingSwipe = nil
@@ -304,8 +362,9 @@ final class Board: ObservableObject {
         nextAt = nil
         let original = editAnchor(proxy)
         let previous = Writing.token(String((original.before ?? "").suffix(64)).trimmingCharacters(in: .whitespaces))
-        let prediction = lexicon.prediction(
-            path, grid: GlideGrid(rows: letterRows, hasShift: hasShift), previous: previous)
+        let grid = GlideGrid(rows: letterRows, hasShift: hasShift)
+        let learned = fa && !restricted ? path.first.map { memory.glideWords(from: $0, grid: grid) } ?? [] : []
+        let prediction = lexicon.prediction(path, grid: grid, previous: previous, learned: learned)
         guard let best = prediction.choices.first else {
             notice = "واژه پیدا نشد"
             return
@@ -334,6 +393,7 @@ final class Board: ObservableObject {
     }
 
     func moveCursor(_ steps: Int) {
+        typingRun = TypingRun()
         guard let proxy, steps != 0 else { return }
         undo = nil
         glided = nil
@@ -357,9 +417,11 @@ final class Board: ObservableObject {
         if key == " ", prefs.correction, !restricted, proxy.selectedText?.isEmpty != false,
             skip == nil || skip != editAnchor(proxy),
             let before = proxy.documentContextBeforeInput,
+            !fa || !memory.contains(Writing.token(before)),
             let edit = lexicon.spaceEdit(
                 before: before, after: proxy.documentContextAfterInput, enabled: prefs.correction)
         {
+            typingRun = TypingRun()
             for _ in edit.original { proxy.deleteBackward() }
             proxy.insertText(edit.replacement)
             undo = (edit.original, edit.replacement, proxy.documentIdentifier)
@@ -367,6 +429,7 @@ final class Board: ObservableObject {
             refresh()
             return
         }
+        learn(key, proxy: proxy)
         let text = Writing.insertion(
             key, before: proxy.documentContextBeforeInput,
             rtl: language.rtl, enabled: prefs.directionMark && !restricted)
@@ -376,6 +439,7 @@ final class Board: ObservableObject {
     }
 
     func accept(_ item: String) {
+        typingRun = TypingRun()
         if let pendingSwipe {
             guard let proxy, pendingSwipe.anchor == editAnchor(proxy), canSwipe,
                 pendingSwipe.choices.contains(item)
@@ -383,6 +447,8 @@ final class Board: ObservableObject {
                 refresh()
                 return
             }
+            // Only a deliberate choice can teach a swipe, never a guess.
+            rememberTyped([item])
             insertSwipe(item, matches: pendingSwipe.choices, proxy: proxy)
             return
         }
@@ -400,6 +466,7 @@ final class Board: ObservableObject {
         if let glided, glided.document == proxy.documentIdentifier, glided.choices.contains(item),
             before.hasSuffix(glided.word)
         {
+            rememberTyped([item])
             for _ in glided.word { proxy.deleteBackward() }
             proxy.insertText(item)
             self.glided = (item, glided.choices, glided.document)
@@ -409,6 +476,11 @@ final class Board: ObservableObject {
         }
         let old = Writing.token(before)
         guard !old.isEmpty, suggestions.contains(item), old == suggestedFor else { return }
+        if item.hasPrefix(old + " ") {
+            guard proxy.documentContextAfterInput?.first?.isLetter != true else { return }
+            type(String(item.dropFirst(old.count)) + " ")
+            return
+        }
         for _ in old { proxy.deleteBackward() }
         proxy.insertText(item + " ")
         undo = (old, item + " ", proxy.documentIdentifier)
@@ -416,6 +488,7 @@ final class Board: ObservableObject {
     }
 
     func erase() {
+        typingRun = TypingRun()
         if pendingSwipe != nil {
             pendingSwipe = nil
             refresh()
@@ -436,6 +509,7 @@ final class Board: ObservableObject {
     }
 
     func open(_ item: Pane) {
+        typingRun = TypingRun()
         // A host can replace its initial proxy after viewDidAppear. Reconcile
         // before opening a panel so refresh cannot discard the tap.
         if lastDocument != proxy?.documentIdentifier { refresh() }

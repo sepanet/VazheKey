@@ -40,6 +40,9 @@ extension Lexicon {
         {
             return fixed
         }
+        if let form = context.database?.lookup(word), form.strength >= 4 {
+            return form.word
+        }
         if word.hasSuffix("ها"), word.count >= 5 {
             let base = String(word.dropLast(2))
             if common(base) { return base + "‌ها" }
@@ -69,16 +72,22 @@ extension Lexicon {
             let link = association(first, second)
             if link == 0 && (Self.prefixes.contains(first) || Self.suffixes.contains(second)) { continue }
             let both = common(first) && common(second)
+            let spoken =
+                !both && letters.count >= 7
+                && [first, second].allSatisfy {
+                    common($0) || (context.database?.lookup($0)?.strength ?? 0) >= 4
+                }
             let shortEnd =
                 b.count == 2
                 && ![
                     "از", "به", "که", "در", "با", "تا", "را", "رو", "هم", "شد", "تو", "من", "کن", "یا", "ما", "نه",
                     "او", "بر",
                 ].contains(b)
-            let supported = link > 0 || (both && letters.count >= 5 && !shortEnd)
+            let supported = link > 0 || ((both || spoken) && letters.count >= 5 && !shortEnd)
             let score =
                 4.2 + frequency(first) + frequency(second) + link
                 + 0.6 * association(previous, first)
+                + (both && letters.count >= 7 ? 0.9 : 0)
             result.append(Option(text: first + " " + second, score: score, eligible: supported))
         }
         return result
@@ -97,13 +106,26 @@ extension Lexicon {
     private func typoCandidates(_ letters: [Character], previous: String) -> [Option] {
         guard (3...16).contains(letters.count) else { return [] }
         var best: [String: Double] = [:]
+        var supplemental = Set<String>()
         func offer(_ value: [Character], _ weight: Double, needsContext: Bool = false) {
-            let word = String(value)
-            guard familiar(word) else { return }
+            var word = String(value)
+            if !familiar(word) {
+                guard letters.count >= 5, let match = context.database?.lookup(word), match.strength >= 2 else {
+                    return
+                }
+                word = match.word
+                if !familiar(word) { supplemental.insert(word) }
+            }
             let link = association(previous, word)
             if needsContext && link == 0 { return }
             if letters.count < 5 && !common(word) && link == 0 { return }
-            let score = weight + frequency(word) + link
+            let penalty: Double
+            if supplemental.contains(word) {
+                penalty = (context.database?.lookup(word)?.strength ?? 0) >= 4 ? 0.85 : 2.4
+            } else {
+                penalty = 0
+            }
+            let score = weight + frequency(word) + link - penalty
             best[word] = max(best[word] ?? 0, score)
         }
         let alphabet = Array(grid.rows.joined())
@@ -150,7 +172,12 @@ extension Lexicon {
             }
         }
         return best.map { word, score in
-            Option(
+            if supplemental.contains(word) {
+                let strength = context.database?.lookup(word)?.strength ?? 0
+                let strong = association(previous, word) > 0 || (strength >= 4 && score >= 5.7)
+                return Option(text: word, score: score, eligible: strong)
+            }
+            return Option(
                 text: word, score: score,
                 eligible: letters.count < 5
                     ? score >= 6.5
@@ -176,6 +203,17 @@ extension Lexicon {
         guard word.unicodeScalars.allSatisfy({ (0x0621...0x06ff).contains($0.value) || $0.value == 0x200c })
         else { return [] }
         if let joined = spelling(word), joined != word { return direct(joined) }
+        let entry = context.database?.lookup(word)
+        if let exact = entry, exact.strength > 0 {
+            if exact.word == word, exact.strength >= 4 || word.count >= 6 {
+                return word == token ? [] : direct(word)
+            }
+            if !word.unicodeScalars.contains("\u{200c}"), exact.strength >= 2,
+                exact.word.hasPrefix("می‌") || exact.word.hasPrefix("نمی‌") || exact.strength >= 3
+            {
+                return direct(exact.word)
+            }
+        }
         let letters = Array(word)
         var options = splitCandidates(letters, previous: previous)
         // Preserve the internal structure of half-spaced words. A possessive
@@ -188,7 +226,9 @@ extension Lexicon {
         if !containsJoiner {
             options += typoCandidates(letters, previous: previous)
         }
-        let preserve = negative || inflected || (containsJoiner && word.hasSuffix("ها"))
+        let preserve =
+            negative || inflected || (containsJoiner && word.hasSuffix("ها"))
+            || (entry?.word == word && ((entry?.strength ?? 0) > 0 || word.count >= 6))
         if preserve {
             options = options.map { option in
                 let parts = option.text.split(separator: " ")

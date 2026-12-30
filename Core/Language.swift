@@ -52,6 +52,8 @@ struct Preferences: Codable, Equatable {
     var directionMark = false
     var usePersianDigits = true
     var personalWords = ""
+    var personalPhrases: String?
+    var learningID: UUID?
     var engines: [Engine] = []
     var currentEngine = "rules"
     var engine: Engine { engines.first { $0.id == currentEngine } ?? (currentEngine == "apple" ? .apple : .rules) }
